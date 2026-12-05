@@ -169,7 +169,26 @@ async def test_name_conflict_gives_up_after_retries_with_a_hint(app: FastMCP) ->
 
 
 @respx.mock
-async def test_redeploy_404_is_explained(app: FastMCP) -> None:
+async def test_redeploy_404_falls_back_to_deploy_with_redeploy_flag(app: FastMCP) -> None:
     respx.post(f"{BASE}/v1/projects/p/redeploy").respond(404, text="no deployment")
-    with pytest.raises(Exception, match="no deployment to redeploy"):
+    respx.get(f"{BASE}/v1/builds/b1").respond(200, json={"project": "p", "repo_url": "https://github.com/o/r"})
+    deploy = respx.post(f"{BASE}/v1/git/deploy").respond(200, json={"build_id": "b2"})
+    out = await call(app, "autheo_devhub_redeploy_project", {"project": "p", "build_id": "b1", "confirm": True})
+    assert json.loads(deploy.calls.last.request.content) == {
+        "repo_url": "https://github.com/o/r", "project": "p", "redeploy": True}
+    assert out["result"]["build_id"] == "b2" and "redeploy=true" in out["result"]["via"]
+
+
+@respx.mock
+async def test_redeploy_404_without_build_id_explains(app: FastMCP) -> None:
+    respx.post(f"{BASE}/v1/projects/p/redeploy").respond(404, text="no deployment")
+    with pytest.raises(Exception, match="build_id"):
         await app.call_tool("autheo_devhub_redeploy_project", {"project": "p", "confirm": True})
+
+
+@respx.mock
+async def test_redeploy_rejects_a_build_from_another_project(app: FastMCP) -> None:
+    respx.post(f"{BASE}/v1/projects/p/redeploy").respond(404, text="no deployment")
+    respx.get(f"{BASE}/v1/builds/b1").respond(200, json={"project": "other", "repo_url": "https://github.com/o/r"})
+    with pytest.raises(Exception, match="different project"):
+        await app.call_tool("autheo_devhub_redeploy_project", {"project": "p", "build_id": "b1", "confirm": True})

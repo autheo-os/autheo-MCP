@@ -1204,11 +1204,12 @@ def _register_write_tools(app: FastMCP, devhub: DevHubClient | None = None) -> N
 
     @app.tool(annotations=CHANGE)
     async def autheo_devhub_redeploy_project(project: str, target: str | None = None,
-                                             use_cache: bool | None = None,
+                                             use_cache: bool | None = None, build_id: str | None = None,
                                              confirm: bool = False) -> dict[str, Any]:
-        """Rebuild a project's latest source with its current settings. Previews unless confirm=true. The hosted DevHub currently answers 404 (no deployment to redeploy) for some projects that built fine; the error then says so."""
+        """Rebuild a project's latest source with its current settings. If DevHub answers 404 (no deployment to redeploy, seen on the hosted DevHub), pass build_id of an earlier build of this project and the repository is deployed again with redeploy=true. Previews unless confirm=true."""
         plan = client.plan_redeploy(project, target, use_cache)
-        return await run(plan, confirm, runner=lambda: client.execute_redeploy(project, plan))
+        return await run(plan, confirm,
+                         runner=lambda: client.execute_redeploy(project, plan, build_id, target))
 
     @app.tool(annotations=DESTRUCTIVE)
     async def autheo_devhub_promote_deployment(deployment_id: str, confirm: bool = False) -> dict[str, Any]:

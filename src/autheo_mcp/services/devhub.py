@@ -255,19 +255,34 @@ class DevHubClient:
                 body["project"] = f"{base[:52]}-{secrets.token_hex(2)}"
         raise AssertionError("unreachable")
 
-    async def execute_redeploy(self, project: str, plan: tuple[str, str, dict[str, Any]]) -> Any:
-        """Redeploy a project, turning the host's 404 into an actionable message."""
+    async def execute_redeploy(self, project: str, plan: tuple[str, str, dict[str, Any]],
+                               build_id: str | None = None, target: str | None = None) -> Any:
+        """Redeploy a project. Some DevHub builds answer 404 ("no deployment to redeploy yet") from the
+        redeploy route; DevHub still redeploys when /v1/git/deploy is called with the existing project
+        name and redeploy=true, so use that when we know the repository (from build_id)."""
         try:
             return await self.execute(plan)
         except ServiceError as exc:
             if exc.status != 404:
                 raise
-        raise ValueError(
-            f"DevHub reports no deployment to redeploy for {project!r} (HTTP 404 from "
-            "/v1/projects/{project}/redeploy). This is the host's answer even for projects that built "
-            "successfully. Deploying the repository again under the same name is refused (names are global), "
-            "so use autheo_devhub_deploy_git for a new project, or redeploy from the dashboard."
-        )
+        repo = ""
+        if build_id:
+            build = await self.get_build(build_id)
+            if build.get("project") != project:
+                raise ValueError("build_id belongs to a different project")
+            repo = build.get("repo_url") or ""
+        if not repo.startswith("https://"):
+            raise ValueError(
+                f"DevHub reports no deployment to redeploy for {project!r}. Pass build_id of one of its "
+                "earlier builds so the repository can be deployed again with redeploy=true."
+            )
+        _, path, body = self.plan_deploy_git(repo, project=project, target=target)
+        body["redeploy"] = True
+        result = await self.execute(("POST", path, body))
+        if isinstance(result, dict):
+            result.setdefault("project", project)
+            result["via"] = "git deploy with redeploy=true (the redeploy route answered 404)"
+        return result
 
     async def execute(self, plan: tuple[str, str, dict[str, Any]]) -> Any:
         method, path, body = plan
