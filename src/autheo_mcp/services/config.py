@@ -20,7 +20,7 @@ def _env(name: str, default: str = "") -> str:
 PROFILES: dict[str, dict[str, str]] = {
     "local": {},
     "dev": {
-        "AUTHEO_DEVHUB_URL": "https://dev.autheo.com/cloud",
+        "AUTHEO_DEVHUB_URL": "https://couchflare.com/cloud",
         "AUTHEO_NETWORK": "autheo-devnet",
     },
 }

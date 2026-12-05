@@ -997,12 +997,12 @@ async def autheo_devhub_get_deployment_resources(deployment_id: str) -> dict[str
 
 @mcp.tool(annotations=READ_ONLY)
 async def autheo_devhub_status(view: str = "overview") -> dict[str, Any]:
-    """Read overview, cluster, mesh, security, or wallet metadata; process liveness is not mesh health."""
-    readers = {"overview": _devhub.overview, "cluster": _devhub.cluster_status,
+    """Read health, overview, cluster, mesh, security, or wallet metadata. `health` needs no credentials and only proves the process is up, not that the mesh is healthy."""
+    readers = {"health": _devhub.get_health, "overview": _devhub.overview, "cluster": _devhub.cluster_status,
                "mesh": _devhub.mesh_health, "security": _devhub.security_posture,
                "wallet": _devhub.wallet_config}
     if view not in readers:
-        raise ValueError("view must be overview, cluster, mesh, security, or wallet")
+        raise ValueError("view must be health, overview, cluster, mesh, security, or wallet")
     return await readers[view]()
 
 

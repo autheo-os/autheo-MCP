@@ -75,14 +75,14 @@ curl -fsSL https://bootstrap.pypa.io/get-pip.py -o /tmp/get-pip.py
 .venv/bin/python -m pip install -e '.[dev,trust]'
 ```
 
-## Hosted DevHub (dev.autheo.com)
+## Hosted DevHub (couchflare.com)
 
 The hosted DevHub serves the Hive admin API under the **`/cloud`** prefix of its
 web origin. The bare origin redirects to Clerk sign-in, so pointing
-`AUTHEO_DEVHUB_URL` at `https://dev.autheo.com` fails with HTTP 307.
+`AUTHEO_DEVHUB_URL` at `https://couchflare.com` fails with HTTP 307.
 
 ```bash
-export AUTHEO_PROFILE=dev            # = AUTHEO_DEVHUB_URL=https://dev.autheo.com/cloud
+export AUTHEO_PROFILE=dev            # = AUTHEO_DEVHUB_URL=https://couchflare.com/cloud
 export AUTHEO_HIVE_API_KEY=...        # DevHub → API keys; or AUTHEO_HIVE_JWT
 export AUTHEO_HIVE_TEAM=personal      # or your team slug
 autheo-mcp
@@ -100,8 +100,8 @@ names but is not automatically loaded. Never put credentials in MCP tool argumen
 
 | Setting | Meaning / default |
 | --- | --- |
-| `AUTHEO_PROFILE` | `local` (default) or `dev` (hosted DevHub at `https://dev.autheo.com/cloud`); explicit variables win |
-| `AUTHEO_DEVHUB_URL` | Hive admin API base; default `http://127.0.0.1:8786` (`https://dev.autheo.com/cloud` with `AUTHEO_PROFILE=dev`) |
+| `AUTHEO_PROFILE` | `local` (default) or `dev` (hosted DevHub at `https://couchflare.com/cloud`); explicit variables win |
+| `AUTHEO_DEVHUB_URL` | Hive admin API base; default `http://127.0.0.1:8786` (`https://couchflare.com/cloud` with `AUTHEO_PROFILE=dev`) |
 | `AUTHEO_HIVE_JWT` / `AUTHEO_HIVE_API_KEY` | DevHub bearer identity; JWT takes precedence |
 | `AUTHEO_HIVE_TEAM` | DevHub team; default `personal`; never forwarded to Marketplace |
 | `AUTHEO_MARKETPLACE_API_URL` | Marketplace application origin; **unset by default** |
