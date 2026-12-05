@@ -226,7 +226,8 @@ class DevHubClient:
 
     async def execute(self, plan: tuple[str, str, dict[str, Any]]) -> Any:
         method, path, body = plan
-        return await self.http.request(method, self._url(path), json=body or None)
+        # The hosted API answers 415 to a POST without a JSON body, so always send one.
+        return await self.http.request(method, self._url(path), json=None if method == "DELETE" else body)
 
     async def get_job(self, job_id: str) -> dict[str, Any]:
         return await self.get_build(job_id)

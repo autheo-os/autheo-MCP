@@ -131,3 +131,11 @@ async def test_get_deployment_falls_back_to_resources() -> None:
     respx.get(f"{BASE}/v1/deployments/d1/resources").respond(200, json={"cpu": 1})
     out = await DevHubClient(AutheoConfig()).get_deployment("d1")
     assert out["source"] == "resources" and out["resources"] == {"cpu": 1}
+
+
+@respx.mock
+async def test_empty_post_still_sends_a_json_body(app: FastMCP) -> None:
+    route = respx.post(f"{BASE}/v1/deployments/d1/promote").respond(200, json={"ok": True})
+    await call(app, "autheo_devhub_promote_deployment", {"deployment_id": "d1", "confirm": True})
+    req = route.calls.last.request
+    assert req.headers["content-type"].startswith("application/json") and json.loads(req.content) == {}
