@@ -1,12 +1,12 @@
 # Autheo MCP — agent trust inspection prototype
 
-Read-only MCP integration for Autheo DevHub and Marketplace. **44 tools / 5 resources**.
+Read-only MCP integration for Autheo DevHub and Marketplace. **48 tools / 5 resources**.
 Built against the two source repositories pinned in [references/SOURCES.json](references/SOURCES.json).
 
 ## Frontend website
 
 The [`frontend/`](frontend/README.md) directory contains the deployable product
-website: an introduction to Autheo MCP, a searchable catalog of all 44 tools,
+website: an introduction to Autheo MCP, a searchable catalog of all 54 tools,
 illustrative workflows, and platform-specific setup instructions.
 
 ```bash
@@ -77,7 +77,7 @@ curl -fsSL https://bootstrap.pypa.io/get-pip.py -o /tmp/get-pip.py
 
 ## DevHub write tools (opt-in)
 
-The default server is read-only (44 tools). Set `AUTHEO_ENABLE_WRITES=1` to add six tools that change DevHub:
+The default server is read-only (48 tools). Set `AUTHEO_ENABLE_WRITES=1` to add six tools that change DevHub:
 
 `autheo_devhub_deploy_git`, `autheo_devhub_redeploy_project`, `autheo_devhub_promote_deployment` (also rolls back),
 `autheo_devhub_set_env_var`, `autheo_devhub_delete_env_var` and `autheo_devhub_attach_domain`.
@@ -181,7 +181,7 @@ python -m mypy src/autheo_mcp
 python review/smoke_upgrade.py
 ```
 
-The protocol check launches both module and console entrypoints, calls all 44 tools
+The protocol check launches both module and console entrypoints, calls all 48 tools
 against localhost fixtures, reads all five resources, checks semantic results and
 invalid input, and rejects any non-read HTTP operation except read JSON-RPC.
 See [docs/INTEGRATION-CONTRACTS.md](docs/INTEGRATION-CONTRACTS.md) for route evidence,

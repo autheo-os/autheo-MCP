@@ -280,6 +280,42 @@ class DevHubClient:
     async def deployment_resources(self, deployment_id: str) -> dict[str, Any]:
         return await self.http.get(self._url(f"/v1/deployments/{path_id(deployment_id)}/resources"))
 
+    async def list_logs(self, limit: int = 50) -> dict[str, Any]:
+        if not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
+        events = await self.http.get(self._url("/v1/logs"))
+        events = events if isinstance(events, list) else events.get("events", [])
+        return {"events": events[-limit:], "count": len(events)}
+
+    async def list_domains(self) -> dict[str, Any]:
+        result = await self.http.get(self._url("/v1/domains"))
+        return {"domains": result} if isinstance(result, list) else result
+
+    async def list_functions(self) -> dict[str, Any]:
+        result = await self.http.get(self._url("/v1/functions"))
+        return {"functions": result} if isinstance(result, list) else result
+
+    async def wait_for_build(self, build_id: str, timeout_seconds: int = 60,
+                             interval_seconds: float = 3.0) -> dict[str, Any]:
+        """Poll a build until it reaches a final state or the (bounded) timeout passes."""
+        import asyncio
+        import time
+        if not 1 <= timeout_seconds <= 300:
+            raise ValueError("timeout_seconds must be between 1 and 300")
+        final = {"ready", "error", "failed", "canceled"}
+        deadline = time.monotonic() + timeout_seconds
+        while True:
+            build = await self.get_build(build_id)
+            state = build.get("state") or build.get("status")
+            if state in final:
+                return {"build_id": build_id, "state": state, "finished": True,
+                        "project": build.get("project"), "alias": build.get("alias"),
+                        "deployment_id": build.get("deployment_id"), "error": build.get("error")}
+            if time.monotonic() >= deadline:
+                return {"build_id": build_id, "state": state, "finished": False,
+                        "note": "Still running; call again to keep waiting."}
+            await asyncio.sleep(interval_seconds)
+
     async def mesh_health(self) -> dict[str, Any]:
         return await self.http.get(self._url("/v1/mesh"))
 

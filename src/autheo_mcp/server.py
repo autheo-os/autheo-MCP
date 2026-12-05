@@ -993,6 +993,30 @@ async def autheo_devhub_get_build_logs(build_id: str, tail: int = 200) -> dict[s
 
 
 @mcp.tool(annotations=READ_ONLY)
+async def autheo_devhub_get_logs(limit: int = 50) -> dict[str, Any]:
+    """Read the most recent request and control-plane events for the configured DevHub team (1-500)."""
+    return await _devhub.list_logs(limit)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def autheo_devhub_list_domains() -> dict[str, Any]:
+    """List custom domains attached to the configured DevHub team."""
+    return await _devhub.list_domains()
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def autheo_devhub_list_functions() -> dict[str, Any]:
+    """List serverless functions registered for the configured DevHub team."""
+    return await _devhub.list_functions()
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def autheo_devhub_wait_for_build(build_id: str, timeout_seconds: int = 60) -> dict[str, Any]:
+    """Wait up to timeout_seconds (1-300) for a build to reach ready, error, failed or canceled; read-only polling that never starts a build."""
+    return await _devhub.wait_for_build(build_id, timeout_seconds)
+
+
+@mcp.tool(annotations=READ_ONLY)
 async def autheo_devhub_get_deployment_resources(deployment_id: str) -> dict[str, Any]:
     """Read actual deployment resources from DevHub."""
     return await _devhub.deployment_resources(deployment_id)
