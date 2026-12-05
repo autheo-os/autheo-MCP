@@ -17,7 +17,9 @@ _HINTS = {
     "redirect": "the service answered with a redirect; check the configured base URL",
     "unauthenticated": (
         "credentials missing or rejected; set AUTHEO_HIVE_API_KEY (DevHub API key) "
-        "or AUTHEO_HIVE_JWT in the server environment"
+        "or AUTHEO_HIVE_JWT in the server environment. The hosted API may also refuse "
+        "deployment listings for an API key: use autheo_devhub_get_project, or set "
+        "AUTHEO_DEVHUB_PROJECTS to a comma-separated list of project names"
     ),
     "forbidden": "credentials accepted but not authorized for this team/resource",
     "anonymous": (

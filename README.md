@@ -75,6 +75,17 @@ curl -fsSL https://bootstrap.pypa.io/get-pip.py -o /tmp/get-pip.py
 .venv/bin/python -m pip install -e '.[dev,trust]'
 ```
 
+## DevHub write tools (opt-in)
+
+The default server is read-only (44 tools). Set `AUTHEO_ENABLE_WRITES=1` to add six tools that change DevHub:
+
+`autheo_devhub_deploy_git`, `autheo_devhub_redeploy_project`, `autheo_devhub_promote_deployment` (also rolls back),
+`autheo_devhub_set_env_var`, `autheo_devhub_delete_env_var` and `autheo_devhub_attach_domain`.
+
+Every write tool previews by default: it returns the request it would send and sends nothing until it is called with
+`confirm=true`. Environment variable values are never echoed. Deploys follow the build with `autheo_devhub_get_build`
+and `autheo_devhub_get_build_logs`. Blockchain write tools are not included; they come with the chain.
+
 ## Hosted DevHub (couchflare.com)
 
 The hosted DevHub serves the Hive admin API under the **`/cloud`** prefix of its
@@ -104,6 +115,8 @@ names but is not automatically loaded. Never put credentials in MCP tool argumen
 | `AUTHEO_DEVHUB_URL` | Hive admin API base; default `http://127.0.0.1:8786` (`https://couchflare.com/cloud` with `AUTHEO_PROFILE=dev`) |
 | `AUTHEO_HIVE_JWT` / `AUTHEO_HIVE_API_KEY` | DevHub bearer identity; JWT takes precedence |
 | `AUTHEO_HIVE_TEAM` | DevHub team; default `personal`; never forwarded to Marketplace |
+| `AUTHEO_DEVHUB_PROJECTS` | Comma-separated project names used for discovery when the hosted API refuses the deployment listing for an API key |
+| `AUTHEO_ENABLE_WRITES` | Set to `1` to register the six DevHub write tools (off by default) |
 | `AUTHEO_MARKETPLACE_API_URL` | Marketplace application origin; **unset by default** |
 | `AUTHEO_MARKETPLACE_BEARER_TOKEN` | Valid Clerk Marketplace session for buyer/provider reads; roles verified upstream |
 | `AUTHEO_MARKETPLACE_URL` | **Private** DevHub bridge origin; legacy default is DevHub URL, not the public Marketplace |

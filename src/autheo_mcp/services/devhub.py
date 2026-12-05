@@ -7,7 +7,14 @@ from __future__ import annotations
 from typing import Any
 
 from autheo_mcp.services.config import AutheoConfig
-from autheo_mcp.services.http import AutheoHttpClient, path_id
+import re
+
+from autheo_mcp.services.http import AutheoHttpClient, ServiceError, path_id
+
+_TARGETS = {"production", "preview"}
+_ENV_TARGETS = {"production", "preview", "all"}
+_ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+_DOMAIN = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 
 
 class DevHubClient:
@@ -64,7 +71,14 @@ class DevHubClient:
 
     async def get_deployment(self, deployment_id: str) -> dict[str, Any]:
         deployment_id = path_id(deployment_id)
-        deployments = await self.list_deployments()
+        try:
+            deployments = await self.list_deployments()
+        except ServiceError as exc:
+            if exc.status in (401, 403):
+                resources = await self.deployment_resources(deployment_id)
+                return {"id": deployment_id, "resources": resources, "source": "resources",
+                        "note": "Deployment listing was refused for these credentials."}
+            raise
         for dep in deployments.get("deployments", []):
             if dep.get("id") == deployment_id:
                 return dep
@@ -132,10 +146,87 @@ class DevHubClient:
         raise NotImplementedError("The pinned DevHub has no /v1/estimate route; use a listing estimate")
 
     async def list_projects(self) -> dict[str, Any]:
-        deployments = await self.list_deployments()
+        try:
+            deployments = await self.list_deployments()
+        except ServiceError as exc:
+            # The hosted API can refuse the deployment listing for an API key while still
+            # serving per-project reads; fall back to the operator's configured names.
+            if exc.status in (401, 403) and self.config.devhub_projects:
+                names = sorted(set(self.config.devhub_projects))
+                return {"projects": [{"id": n, "name": n} for n in names],
+                        "source": "AUTHEO_DEVHUB_PROJECTS", "complete_inventory": False,
+                        "note": "Deployment listing was refused for these credentials; names come from configuration."}
+            raise
         names = sorted({d["project"] for d in deployments.get("deployments", []) if d.get("project")})
         return {"projects": [{"id": name, "name": name} for name in names],
                 "source": "deployments", "complete_inventory": False}
+
+    # ---- Mutating calls. Callers must gate these behind explicit confirmation. ----
+
+    @staticmethod
+    def _check_target(target: str | None, allowed: set[str]) -> None:
+        if target is not None and target not in allowed:
+            raise ValueError(f"target must be one of {sorted(allowed)}")
+
+    @staticmethod
+    def _check_repo_url(repo_url: str) -> str:
+        repo_url = repo_url.strip()
+        if not re.match(r"^https://[^\s/@]+/[^\s]+$", repo_url):
+            raise ValueError("repo_url must be an https Git URL without embedded credentials")
+        return repo_url
+
+    def plan_deploy_git(self, repo_url: str, project: str | None = None, branch: str | None = None,
+                        root_dir: str | None = None, target: str | None = None,
+                        use_cache: bool | None = None) -> tuple[str, str, dict[str, Any]]:
+        self._check_target(target, _TARGETS)
+        body: dict[str, Any] = {"repo_url": self._check_repo_url(repo_url)}
+        if project:
+            path_id(project)
+            body["project"] = project.strip()
+        for key, val in (("branch", branch), ("root_dir", root_dir), ("target", target), ("use_cache", use_cache)):
+            if val is not None and val != "":
+                body[key] = val
+        return "POST", "/v1/git/deploy", body
+
+    def plan_redeploy(self, project: str, target: str | None = None,
+                      use_cache: bool | None = None) -> tuple[str, str, dict[str, Any]]:
+        self._check_target(target, _TARGETS)
+        body: dict[str, Any] = {}
+        if target:
+            body["target"] = target
+        if use_cache is not None:
+            body["use_cache"] = use_cache
+        return "POST", f"/v1/projects/{path_id(project)}/redeploy", body
+
+    def plan_promote(self, deployment_id: str) -> tuple[str, str, dict[str, Any]]:
+        return "POST", f"/v1/deployments/{path_id(deployment_id)}/promote", {}
+
+    def plan_set_env(self, project: str, key: str, value: str, target: str | None = None,
+                     sensitive: bool | None = None) -> tuple[str, str, dict[str, Any]]:
+        self._check_target(target, _ENV_TARGETS)
+        if not _ENV_KEY.match(key):
+            raise ValueError("key must be a valid environment variable name")
+        body: dict[str, Any] = {"key": key, "value": value}
+        if target:
+            body["target"] = target
+        if sensitive is not None:
+            body["sensitive"] = sensitive
+        return "POST", f"/v1/projects/{path_id(project)}/env", body
+
+    def plan_delete_env(self, project: str, key: str) -> tuple[str, str, dict[str, Any]]:
+        if not _ENV_KEY.match(key):
+            raise ValueError("key must be a valid environment variable name")
+        return "DELETE", f"/v1/projects/{path_id(project)}/env/{path_id(key)}", {}
+
+    def plan_attach_domain(self, project: str, domain: str) -> tuple[str, str, dict[str, Any]]:
+        domain = domain.strip().lower()
+        if not _DOMAIN.match(domain):
+            raise ValueError("domain must be a fully-qualified domain name")
+        return "POST", f"/v1/projects/{path_id(project)}/domains", {"domain": domain}
+
+    async def execute(self, plan: tuple[str, str, dict[str, Any]]) -> Any:
+        method, path, body = plan
+        return await self.http.request(method, self._url(path), json=body or None)
 
     async def get_job(self, job_id: str) -> dict[str, Any]:
         return await self.get_build(job_id)

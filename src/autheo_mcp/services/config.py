@@ -107,6 +107,14 @@ class AutheoConfig:
         self.agent_trust_subject = _env("AUTHEO_AGENT_TRUST_SUBJECT")
         self.agent_trust_environment = _env("AUTHEO_AGENT_TRUST_ENVIRONMENT")
 
+        # Optional comma-separated project names for discovery when the hosted API will not
+        # list deployments for an API key.
+        self.devhub_projects: list[str] = [
+            p.strip() for p in _env("AUTHEO_DEVHUB_PROJECTS", "").split(",") if p.strip()
+        ]
+        # Mutating DevHub tools are registered only when this is set (off by default).
+        self.enable_writes: bool = _env("AUTHEO_ENABLE_WRITES", "").lower() in {"1", "true", "yes"}
+
         # Request timeouts.
         self.timeout: float = float(_env("AUTHEO_REQUEST_TIMEOUT", "30"))
 
