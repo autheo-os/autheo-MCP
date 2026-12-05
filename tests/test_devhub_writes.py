@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import httpx
 import pytest
@@ -69,7 +70,7 @@ async def test_confirmed_deploy_posts_with_credentials(app: FastMCP) -> None:
     route = respx.post(f"{BASE}/v1/git/deploy").respond(200, json={"build_id": "b1"})
     out = await call(app, "autheo_devhub_deploy_git",
                      {"repo_url": "https://github.com/o/r", "project": "p", "target": "preview", "confirm": True})
-    assert out["dry_run"] is False and out["result"] == {"build_id": "b1"}
+    assert out["dry_run"] is False and out["result"] == {"build_id": "b1", "project": "p"}
     req = route.calls.last.request
     assert req.headers["authorization"] == "Bearer hive_fixture" and req.headers["x-hive-team"] == "team-x"
     assert json.loads(req.content) == {"repo_url": "https://github.com/o/r", "project": "p", "target": "preview"}
@@ -139,3 +140,36 @@ async def test_empty_post_still_sends_a_json_body(app: FastMCP) -> None:
     await call(app, "autheo_devhub_promote_deployment", {"deployment_id": "d1", "confirm": True})
     req = route.calls.last.request
     assert req.headers["content-type"].startswith("application/json") and json.loads(req.content) == {}
+
+
+async def test_empty_project_gets_a_random_name(app: FastMCP) -> None:
+    out = await call(app, "autheo_devhub_deploy_git", {"repo_url": "https://github.com/o/r"})
+    name = out["would_send"]["body"]["project"]
+    assert re.fullmatch(r"[a-z]+-[a-z]+-[0-9a-f]{4}", name)
+
+
+@respx.mock
+async def test_taken_name_is_retried_with_a_suffix(app: FastMCP) -> None:
+    route = respx.post(f"{BASE}/v1/git/deploy").mock(side_effect=[
+        httpx.Response(409, text="taken"), httpx.Response(409, text="taken"),
+        httpx.Response(200, json={"build_id": "b9"})])
+    out = await call(app, "autheo_devhub_deploy_git",
+                     {"repo_url": "https://github.com/o/r", "project": "my-app", "confirm": True})
+    names = [json.loads(c.request.content)["project"] for c in route.calls]
+    assert names[0] == "my-app" and names[1].startswith("my-app-") and names[2].startswith("my-app-")
+    assert len(set(names)) == 3 and out["result"]["build_id"] == "b9" and out["result"]["project"] == names[2]
+
+
+@respx.mock
+async def test_name_conflict_gives_up_after_retries_with_a_hint(app: FastMCP) -> None:
+    respx.post(f"{BASE}/v1/git/deploy").respond(409, text="taken")
+    with pytest.raises(Exception, match="already taken"):
+        await app.call_tool("autheo_devhub_deploy_git",
+                            {"repo_url": "https://github.com/o/r", "project": "x", "confirm": True})
+
+
+@respx.mock
+async def test_redeploy_404_is_explained(app: FastMCP) -> None:
+    respx.post(f"{BASE}/v1/projects/p/redeploy").respond(404, text="no deployment")
+    with pytest.raises(Exception, match="no deployment to redeploy"):
+        await app.call_tool("autheo_devhub_redeploy_project", {"project": "p", "confirm": True})

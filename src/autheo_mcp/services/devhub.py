@@ -8,8 +8,20 @@ from typing import Any
 
 from autheo_mcp.services.config import AutheoConfig
 import re
+import secrets
 
 from autheo_mcp.services.http import AutheoHttpClient, ServiceError, path_id
+
+_ADJECTIVES = ("amber", "brisk", "calm", "clever", "dapper", "eager", "gentle", "golden", "hazy", "jolly",
+               "keen", "lively", "mellow", "nimble", "plucky", "quiet", "rustic", "sunny", "swift", "witty")
+_NOUNS = ("badger", "comet", "falcon", "fern", "harbor", "heron", "lantern", "maple", "meadow", "otter",
+          "pebble", "quartz", "ripple", "sparrow", "summit", "thicket", "tulip", "willow", "wren", "zephyr")
+
+
+def random_project_name() -> str:
+    """A readable, probably-free project name such as `calm-heron-3fa9` (names are global)."""
+    return f"{secrets.choice(_ADJECTIVES)}-{secrets.choice(_NOUNS)}-{secrets.token_hex(2)}"
+
 
 _TARGETS = {"production", "preview"}
 _ENV_TARGETS = {"production", "preview", "all"}
@@ -180,9 +192,11 @@ class DevHubClient:
                         use_cache: bool | None = None) -> tuple[str, str, dict[str, Any]]:
         self._check_target(target, _TARGETS)
         body: dict[str, Any] = {"repo_url": self._check_repo_url(repo_url)}
-        if project:
+        if project and project.strip():
             path_id(project)
             body["project"] = project.strip()
+        else:
+            body["project"] = random_project_name()
         for key, val in (("branch", branch), ("root_dir", root_dir), ("target", target), ("use_cache", use_cache)):
             if val is not None and val != "":
                 body[key] = val
@@ -223,6 +237,37 @@ class DevHubClient:
         if not _DOMAIN.match(domain):
             raise ValueError("domain must be a fully-qualified domain name")
         return "POST", f"/v1/projects/{path_id(project)}/domains", {"domain": domain}
+
+    async def execute_deploy(self, plan: tuple[str, str, dict[str, Any]], retries: int = 3) -> Any:
+        """Run a deploy plan; if the project name is taken (HTTP 409), add a short suffix and retry."""
+        method, path, body = plan
+        body = dict(body)
+        base = body.get("project", "")
+        for attempt in range(retries + 1):
+            try:
+                result = await self.execute((method, path, body))
+                if isinstance(result, dict) and body.get("project"):
+                    result.setdefault("project", body["project"])
+                return result
+            except ServiceError as exc:
+                if exc.status != 409 or attempt == retries or not base:
+                    raise
+                body["project"] = f"{base[:52]}-{secrets.token_hex(2)}"
+        raise AssertionError("unreachable")
+
+    async def execute_redeploy(self, project: str, plan: tuple[str, str, dict[str, Any]]) -> Any:
+        """Redeploy a project, turning the host's 404 into an actionable message."""
+        try:
+            return await self.execute(plan)
+        except ServiceError as exc:
+            if exc.status != 404:
+                raise
+        raise ValueError(
+            f"DevHub reports no deployment to redeploy for {project!r} (HTTP 404 from "
+            "/v1/projects/{project}/redeploy). This is the host's answer even for projects that built "
+            "successfully. Deploying the repository again under the same name is refused (names are global), "
+            "so use autheo_devhub_deploy_git for a new project, or redeploy from the dashboard."
+        )
 
     async def execute(self, plan: tuple[str, str, dict[str, Any]]) -> Any:
         method, path, body = plan

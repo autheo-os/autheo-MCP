@@ -21,6 +21,10 @@ _HINTS = {
         "deployment listings for an API key: use autheo_devhub_get_project, or set "
         "AUTHEO_DEVHUB_PROJECTS to a comma-separated list of project names"
     ),
+    "conflict": (
+        "that name is already taken; DevHub project names are global, so choose another "
+        "or leave the name empty for a random one"
+    ),
     "forbidden": "credentials accepted but not authorized for this team/resource",
     "anonymous": (
         "the request was served anonymously (x-hive-anon); configure DevHub credentials"
@@ -49,6 +53,8 @@ def _classify(response: httpx.Response) -> str | None:
         return "unauthenticated"
     if status == 403:
         return "forbidden"
+    if status == 409:
+        return "conflict"
     return None
 
 

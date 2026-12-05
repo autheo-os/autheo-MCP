@@ -1157,13 +1157,17 @@ def _register_write_tools(app: FastMCP, devhub: DevHubClient | None = None) -> N
     DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True,
                                   openWorldHint=True)
 
-    async def run(plan: tuple[str, str, dict[str, Any]], confirm: bool, shown: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def run(plan: tuple[str, str, dict[str, Any]], confirm: bool, shown: dict[str, Any] | None = None,
+                  deploy: bool = False, runner: Any = None) -> dict[str, Any]:
         method, path, body = plan
         preview = {"method": method, "path": path, "body": shown if shown is not None else body}
         if not confirm:
             return {"dry_run": True, "would_send": preview,
                     "next": "Call again with confirm=true to make this change."}
-        result = await client.execute(plan)
+        if runner is not None:
+            result = await runner()
+        else:
+            result = await (client.execute_deploy(plan) if deploy else client.execute(plan))
         return {"dry_run": False, "sent": {"method": method, "path": path}, "result": result}
 
     @app.tool(annotations=CHANGE)
@@ -1171,15 +1175,16 @@ def _register_write_tools(app: FastMCP, devhub: DevHubClient | None = None) -> N
                                        branch: str | None = None, root_dir: str | None = None,
                                        target: str | None = None, use_cache: bool | None = None,
                                        confirm: bool = False) -> dict[str, Any]:
-        """Clone, build and deploy a public https Git repository to DevHub. Returns a build id; follow it with autheo_devhub_get_build and autheo_devhub_get_build_logs. Previews unless confirm=true. target is production or preview; omit it to classify by branch."""
-        return await run(client.plan_deploy_git(repo_url, project, branch, root_dir, target, use_cache), confirm)
+        """Clone, build and deploy a public https Git repository to DevHub. Returns a build id; follow it with autheo_devhub_get_build and autheo_devhub_get_build_logs. Leave project empty for a random name (e.g. calm-heron-3fa9); if a name is taken a short suffix is added and the deploy retried. Previews unless confirm=true. target is production or preview; omit it to classify by branch."""
+        return await run(client.plan_deploy_git(repo_url, project, branch, root_dir, target, use_cache), confirm, deploy=True)
 
     @app.tool(annotations=CHANGE)
     async def autheo_devhub_redeploy_project(project: str, target: str | None = None,
                                              use_cache: bool | None = None,
                                              confirm: bool = False) -> dict[str, Any]:
-        """Rebuild a project's latest source with its current settings. Previews unless confirm=true."""
-        return await run(client.plan_redeploy(project, target, use_cache), confirm)
+        """Rebuild a project's latest source with its current settings. Previews unless confirm=true. The hosted DevHub currently answers 404 (no deployment to redeploy) for some projects that built fine; the error then says so."""
+        plan = client.plan_redeploy(project, target, use_cache)
+        return await run(plan, confirm, runner=lambda: client.execute_redeploy(project, plan))
 
     @app.tool(annotations=DESTRUCTIVE)
     async def autheo_devhub_promote_deployment(deployment_id: str, confirm: bool = False) -> dict[str, Any]:
