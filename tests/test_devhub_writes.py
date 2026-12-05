@@ -53,6 +53,7 @@ async def test_write_surface_is_declared_not_read_only(app: FastMCP) -> None:
         "autheo_devhub_deploy_git", "autheo_devhub_redeploy_project",
         "autheo_devhub_promote_deployment", "autheo_devhub_set_env_var",
         "autheo_devhub_delete_env_var", "autheo_devhub_attach_domain",
+        "autheo_devhub_delete_project",
     }
     assert all(not t.annotations.readOnlyHint for t in tools)
 
@@ -192,3 +193,15 @@ async def test_redeploy_rejects_a_build_from_another_project(app: FastMCP) -> No
     respx.get(f"{BASE}/v1/builds/b1").respond(200, json={"project": "other", "repo_url": "https://github.com/o/r"})
     with pytest.raises(Exception, match="different project"):
         await app.call_tool("autheo_devhub_redeploy_project", {"project": "p", "build_id": "b1", "confirm": True})
+
+
+@respx.mock
+async def test_delete_project_needs_matching_name(app: FastMCP) -> None:
+    route = respx.delete(f"{BASE}/v1/projects/p").respond(200, json={"ok": True})
+    preview = await call(app, "autheo_devhub_delete_project", {"project": "p"})
+    assert preview["dry_run"] is True and not route.called
+    with pytest.raises(Exception):
+        await call(app, "autheo_devhub_delete_project", {"project": "p", "confirm": True, "confirm_name": "q"})
+    assert not route.called
+    out = await call(app, "autheo_devhub_delete_project", {"project": "p", "confirm": True, "confirm_name": "p"})
+    assert out["dry_run"] is False and route.called

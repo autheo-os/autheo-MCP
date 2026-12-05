@@ -232,6 +232,9 @@ class DevHubClient:
             raise ValueError("key must be a valid environment variable name")
         return "DELETE", f"/v1/projects/{path_id(project)}/env/{path_id(key)}", {}
 
+    def plan_delete_project(self, project: str) -> tuple[str, str, dict[str, Any]]:
+        return "DELETE", f"/v1/projects/{path_id(project)}", {}
+
     def plan_attach_domain(self, project: str, domain: str) -> tuple[str, str, dict[str, Any]]:
         domain = domain.strip().lower()
         if not _DOMAIN.match(domain):

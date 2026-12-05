@@ -1230,6 +1230,15 @@ def _register_write_tools(app: FastMCP, devhub: DevHubClient | None = None) -> N
         """Remove an environment variable from a project. Previews unless confirm=true."""
         return await run(client.plan_delete_env(project, key), confirm)
 
+    @app.tool(annotations=DESTRUCTIVE)
+    async def autheo_devhub_delete_project(project: str, confirm_name: str | None = None,
+                                           confirm: bool = False) -> dict[str, Any]:
+        """Permanently delete a project with its deployments and settings, across the mesh. This cannot be undone and the name is not reusable. Previews unless confirm=true, and confirm=true also needs confirm_name to equal project exactly."""
+        plan = client.plan_delete_project(project)
+        if confirm and confirm_name != project:
+            raise ValueError("confirm_name must equal project to delete it")
+        return await run(plan, confirm)
+
     @app.tool(annotations=CHANGE)
     async def autheo_devhub_attach_domain(project: str, domain: str, confirm: bool = False) -> dict[str, Any]:
         """Attach a custom domain to a project. Previews unless confirm=true."""
