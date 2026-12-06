@@ -53,7 +53,8 @@ async def test_write_surface_is_declared_not_read_only(app: FastMCP) -> None:
         "autheo_devhub_deploy_git", "autheo_devhub_redeploy_project",
         "autheo_devhub_promote_deployment", "autheo_devhub_set_env_var",
         "autheo_devhub_delete_env_var", "autheo_devhub_attach_domain",
-        "autheo_devhub_delete_project",
+        "autheo_devhub_delete_project", "autheo_devhub_create_database",
+        "autheo_devhub_delete_database", "autheo_devhub_rotate_database_credentials",
     }
     assert all(not t.annotations.readOnlyHint for t in tools)
 
@@ -134,6 +135,7 @@ async def test_list_projects_without_config_still_errors_clearly() -> None:
 @respx.mock
 async def test_get_deployment_falls_back_to_resources() -> None:
     respx.get(f"{BASE}/deployments").respond(401, text="no")
+    respx.get(f"{BASE}/v1/gitops/projects").respond(200, json=[])
     respx.get(f"{BASE}/v1/deployments/d1/resources").respond(200, json={"cpu": 1})
     out = await DevHubClient(AutheoConfig()).get_deployment("d1")
     assert out["source"] == "resources" and out["resources"] == {"cpu": 1}
@@ -187,7 +189,8 @@ async def test_redeploy_404_falls_back_to_deploy_with_redeploy_flag(app: FastMCP
 
 
 @respx.mock
-async def test_redeploy_404_without_build_id_explains(app: FastMCP) -> None:
+async def test_redeploy_404_without_build_id_explains(app: FastMCP, tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("AUTHEO_MCP_STATE", str(tmp_path / "none.json"))
     respx.post(f"{BASE}/v1/projects/p/redeploy").respond(404, text="no deployment")
     with pytest.raises(Exception, match="build_id"):
         await app.call_tool("autheo_devhub_redeploy_project", {"project": "p", "confirm": True})
@@ -249,3 +252,79 @@ async def test_deploy_wait_returns_state_and_url(app: FastMCP) -> None:
     respx.get(f"{BASE}/v1/builds/b1").respond(200, json={"state": "ready", "project": "p", "alias": "p.apps.example.com", "deployment_id": "d1"})
     out = await call(app, "autheo_devhub_deploy_git", {"repo_url": "https://github.com/o/r", "project": "p", "wait": True, "confirm": True})
     assert out["result"]["state"] == "ready" and out["result"]["url"] == "https://p.apps.example.com"
+
+
+@respx.mock
+async def test_list_deployments_for_api_keys_comes_from_gitops() -> None:
+    respx.get(f"{BASE}/deployments").respond(401, text="no")
+    respx.get(f"{BASE}/v1/gitops/projects").respond(200, json=[
+        {"project": "a", "production": {"id": "d1", "state": "ready"}, "git": None}, {"project": "b", "production": None}])
+    out = await DevHubClient(AutheoConfig()).list_deployments()
+    assert out["source"] == "gitops projects"
+    assert [d["project"] for d in out["deployments"]] == ["a", "b"]
+    assert out["deployments"][0]["deployed"] is True and out["deployments"][1]["deployed"] is False
+
+
+DB = {"id": "db_1", "name": "main", "kind": "postgres", "project": "p", "status": "ready", "mode": "live",
+      "connection": {"host": "127.0.0.1", "port": "5", "user": "u", "password": "SECRET",
+                     "DATABASE_URL": "postgres://u:SECRET@h/db"}}
+
+
+@respx.mock
+async def test_database_reads_never_return_secrets() -> None:
+    respx.get(f"{BASE}/v1/databases").respond(200, json=[DB])
+    respx.get(f"{BASE}/v1/databases/db_1").respond(200, json=DB)
+    respx.get(f"{BASE}/v1/databases/db_1/metrics").respond(404)
+    c = DevHubClient(AutheoConfig())
+    listing = await c.list_databases()
+    got = await c.get_database("main")
+    health = await c.database_health("db_1")
+    assert "SECRET" not in json.dumps([listing, got, health])
+    assert got["secret_env_names"] == ["DATABASE_URL", "password"]
+    assert health["healthy"] is True and health["metrics"] is None
+
+
+@respx.mock
+async def test_database_health_flags_problems() -> None:
+    sim = {**DB, "status": "provisioning", "mode": "simulated"}
+    respx.get(f"{BASE}/v1/databases").respond(200, json=[sim])
+    respx.get(f"{BASE}/v1/databases/db_1").respond(200, json=sim)
+    respx.get(f"{BASE}/v1/databases/db_1/metrics").respond(200, json={"connections": 3})
+    out = await DevHubClient(AutheoConfig()).database_health("main")
+    assert out["healthy"] is False and len(out["problems"]) == 2 and out["metrics"] == {"connections": 3}
+
+
+@respx.mock
+async def test_create_database_previews_then_posts(app: FastMCP) -> None:
+    respx.get(f"{BASE}/v1/gitops/projects").respond(200, json=[{"project": "p"}])
+    route = respx.post(f"{BASE}/v1/databases").respond(200, json={**DB, "status": "ready"})
+    prev = await call(app, "autheo_devhub_create_database", {"name": "main", "project": "p", "kind": "redis"})
+    assert prev["dry_run"] is True and not route.called
+    assert prev["would_send"]["body"] == {"name": "main", "project": "p", "kind": "redis"}
+    out = await call(app, "autheo_devhub_create_database", {"name": "main", "project": "p", "confirm": True})
+    assert route.called and "SECRET" not in json.dumps(out)
+    with pytest.raises(Exception, match="kind must be"):
+        await call(app, "autheo_devhub_create_database", {"name": "x", "project": "p", "kind": "mysql"})
+
+
+@respx.mock
+async def test_delete_database_needs_matching_name(app: FastMCP) -> None:
+    respx.get(f"{BASE}/v1/databases").respond(200, json=[DB])
+    route = respx.delete(f"{BASE}/v1/databases/db_1").respond(200, json={"ok": True})
+    with pytest.raises(Exception, match="confirm_name"):
+        await call(app, "autheo_devhub_delete_database", {"database": "main", "confirm": True})
+    assert not route.called
+    out = await call(app, "autheo_devhub_delete_database", {"database": "main", "confirm_name": "main", "confirm": True})
+    assert route.called and out["database"]["id"] == "db_1"
+
+
+@respx.mock
+async def test_redeploy_404_uses_remembered_repo(app: FastMCP, tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("AUTHEO_MCP_STATE", str(tmp_path / "repos.json"))
+    from autheo_mcp.services.devhub import remember_repo
+    remember_repo("p", "https://github.com/o/r")
+    respx.post(f"{BASE}/v1/projects/p/redeploy").respond(404)
+    route = respx.post(f"{BASE}/v1/git/deploy").respond(200, json={"build_id": "b2"})
+    out = await call(app, "autheo_devhub_redeploy_project", {"project": "p", "confirm": True})
+    assert json.loads(route.calls.last.request.content)["redeploy"] is True
+    assert out["result"]["build_id"] == "b2"

@@ -1007,6 +1007,24 @@ async def autheo_devhub_get_logs(limit: int = 50) -> dict[str, Any]:
 
 
 @mcp.tool(annotations=READ_ONLY)
+async def autheo_devhub_list_databases(project: str | None = None, kind: str | None = None) -> dict[str, Any]:
+    """List the account's databases (postgres, redis, blob, queue, vector, pubsub, realtime, sqlite, supabase), optionally for one project or kind. Secrets are never returned: only host, port, database and user, plus the names of the env vars an app receives."""
+    return await _devhub.list_databases(project, kind)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def autheo_devhub_get_database(database: str) -> dict[str, Any]:
+    """Read one database by id or name: kind, project, status, region, replicas and connection facts. Credentials are never returned."""
+    return await _devhub.get_database(database)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def autheo_devhub_database_health(database: str) -> dict[str, Any]:
+    """Check a database's health by id or name: healthy only when status is ready and mode is live, with the problems found and engine metrics when this DevHub serves them."""
+    return await _devhub.database_health(database)
+
+
+@mcp.tool(annotations=READ_ONLY)
 async def autheo_devhub_list_domains() -> dict[str, Any]:
     """List custom domains attached to the configured DevHub team."""
     return await _devhub.list_domains()
@@ -1233,7 +1251,7 @@ def _register_write_tools(app: FastMCP, devhub: DevHubClient | None = None) -> N
     async def autheo_devhub_redeploy_project(project: str, target: str | None = None,
                                              use_cache: bool | None = None, build_id: str | None = None,
                                              confirm: bool = False) -> dict[str, Any]:
-        """Rebuild a project's latest source with its current settings. If DevHub answers 404 (no deployment to redeploy, seen on the hosted DevHub), pass build_id of an earlier build of this project and the repository is deployed again with redeploy=true. Previews unless confirm=true."""
+        """Rebuild a project's latest source with its current settings. If DevHub answers 404 (seen on the hosted DevHub), the repository remembered from an earlier deploy through this MCP (or the one behind build_id) is deployed again with redeploy=true. Previews unless confirm=true."""
         plan = client.plan_redeploy(project, target, use_cache)
         return await run(plan, confirm,
                          runner=lambda: client.execute_redeploy(project, plan, build_id, target))
@@ -1270,6 +1288,40 @@ def _register_write_tools(app: FastMCP, devhub: DevHubClient | None = None) -> N
         out = await run(plan, confirm)
         out["project_exists"] = exists
         return out
+
+    @app.tool(annotations=CHANGE)
+    async def autheo_devhub_create_database(name: str, project: str, kind: str = "postgres",
+                                            region: str | None = None, wait: bool = True,
+                                            confirm: bool = False) -> dict[str, Any]:
+        """Provision a database (postgres, redis, blob, queue, vector, pubsub, realtime, sqlite or supabase) for a project. Creating is idempotent per project, name and kind. With wait=true the confirmed call waits up to 90 seconds for it to become ready. The connection string is injected into the project's environment by DevHub and is never returned here. Previews unless confirm=true."""
+        plan = client.plan_create_database(name, project, kind, region)
+        if await client.project_exists(project) is False:
+            raise ValueError(f"No project named {project!r} in this account; deploy it first or pick an existing project")
+        return await run(plan, confirm, runner=lambda: client.create_database(plan, 90 if wait else 0))
+
+    @app.tool(annotations=DESTRUCTIVE)
+    async def autheo_devhub_delete_database(database: str, confirm_name: str | None = None,
+                                            confirm: bool = False) -> dict[str, Any]:
+        """Permanently delete a database and its data, by id or name. This cannot be undone. Previews unless confirm=true, and confirm=true also needs confirm_name to equal the database's name exactly."""
+        found = await client.resolve_database(database)
+        plan = client.plan_delete_database(found["id"])
+        if confirm and confirm_name != found.get("name"):
+            raise ValueError(f"confirm_name must equal the database name {found.get('name')!r} to delete it")
+        out = await run(plan, confirm)
+        out["database"] = {k: found.get(k) for k in ("id", "name", "kind", "project", "status")}
+        return out
+
+    @app.tool(annotations=DESTRUCTIVE)
+    async def autheo_devhub_rotate_database_credentials(database: str, confirm: bool = False) -> dict[str, Any]:
+        """Rotate a database's credentials, by id or name. Running apps keep the old values until they are redeployed. New values are never returned. Previews unless confirm=true."""
+        found = await client.resolve_database(database)
+        plan = client.plan_rotate_database(found["id"])
+
+        async def go() -> Any:
+            result = await client.execute(plan)
+            return {"rotated": True, "database": found.get("name"),
+                    "next": "Redeploy the project so it picks up the new credentials."} if result is not None else {"rotated": True}
+        return await run(plan, confirm, runner=go)
 
     @app.tool(annotations=CHANGE)
     async def autheo_devhub_attach_domain(project: str, domain: str, confirm: bool = False) -> dict[str, Any]:

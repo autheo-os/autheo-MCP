@@ -1,12 +1,12 @@
 # Autheo MCP — agent trust inspection prototype
 
-Read-only MCP integration for Autheo DevHub and Marketplace. **49 tools / 5 resources**.
+Read-only MCP integration for Autheo DevHub and Marketplace. **52 tools / 5 resources**.
 Built against the two source repositories pinned in [references/SOURCES.json](references/SOURCES.json).
 
 ## Frontend website
 
 The [`frontend/`](frontend/README.md) directory contains the deployable product
-website: an introduction to Autheo MCP, a searchable catalog of all 56 tools,
+website: an introduction to Autheo MCP, a searchable catalog of all 62 tools,
 illustrative workflows, and platform-specific setup instructions.
 
 ```bash
@@ -77,12 +77,16 @@ curl -fsSL https://bootstrap.pypa.io/get-pip.py -o /tmp/get-pip.py
 
 ## DevHub write tools (opt-in)
 
-The default server is read-only (49 tools). Set `AUTHEO_ENABLE_WRITES=1` to add seven tools that change DevHub:
+The default server is read-only (52 tools). Set `AUTHEO_ENABLE_WRITES=1` to add ten tools that change DevHub:
 
 `autheo_devhub_check_project_name` (read-only) tells you whether a name is free and `autheo_devhub_get_project` now answers not-found for a name that does not exist. A deploy with no `project` gets a readable name derived from the repository, the same in the preview and the confirmed call, and `wait=true` waits for the build and returns its url.
 
 `autheo_devhub_deploy_git`, `autheo_devhub_redeploy_project`, `autheo_devhub_promote_deployment` (also rolls back),
 `autheo_devhub_set_env_var`, `autheo_devhub_delete_env_var`, `autheo_devhub_attach_domain` and `autheo_devhub_delete_project` (permanent; needs `confirm_name`).
+
+**Databases.** Read tools `autheo_devhub_list_databases`, `autheo_devhub_get_database` and `autheo_devhub_database_health` work by id or name. Write tools `autheo_devhub_create_database` (postgres, redis, blob, queue, vector, pubsub, realtime, sqlite or supabase, for a project; waits until ready), `autheo_devhub_delete_database` (permanent; needs `confirm_name`) and `autheo_devhub_rotate_database_credentials`. Secrets are never returned: DevHub injects the connection string into the project's environment, and the tools show only host, port, database, user and the names of the env vars an app receives.
+
+With an API key the deployment listing is built from each project's production deployment, and a redeploy that DevHub answers 404 to reuses the repository remembered from the last deploy made through this MCP (kept in `~/.autheo-mcp/deployed-repos.json`, or `AUTHEO_MCP_STATE`).
 
 Every write tool previews by default: it returns the request it would send and sends nothing until it is called with
 `confirm=true`. Environment variable values are never echoed. Deploys follow the build with `autheo_devhub_get_build`
@@ -118,7 +122,7 @@ names but is not automatically loaded. Never put credentials in MCP tool argumen
 | `AUTHEO_HIVE_JWT` / `AUTHEO_HIVE_API_KEY` | DevHub bearer identity; JWT takes precedence |
 | `AUTHEO_HIVE_TEAM` | DevHub team; default `personal`; never forwarded to Marketplace |
 | `AUTHEO_DEVHUB_PROJECTS` | Comma-separated project names used for discovery when the hosted API refuses the deployment listing for an API key |
-| `AUTHEO_ENABLE_WRITES` | Set to `1` to register the seven DevHub write tools (off by default) |
+| `AUTHEO_ENABLE_WRITES` | Set to `1` to register the ten DevHub write tools (off by default) |
 | `AUTHEO_MARKETPLACE_API_URL` | Marketplace application origin; **unset by default** |
 | `AUTHEO_MARKETPLACE_BEARER_TOKEN` | Valid Clerk Marketplace session for buyer/provider reads; roles verified upstream |
 | `AUTHEO_MARKETPLACE_URL` | **Private** DevHub bridge origin; legacy default is DevHub URL, not the public Marketplace |
@@ -183,7 +187,7 @@ python -m mypy src/autheo_mcp
 python review/smoke_upgrade.py
 ```
 
-The protocol check launches both module and console entrypoints, calls all 49 tools
+The protocol check launches both module and console entrypoints, calls all 52 tools
 against localhost fixtures, reads all five resources, checks semantic results and
 invalid input, and rejects any non-read HTTP operation except read JSON-RPC.
 See [docs/INTEGRATION-CONTRACTS.md](docs/INTEGRATION-CONTRACTS.md) for route evidence,

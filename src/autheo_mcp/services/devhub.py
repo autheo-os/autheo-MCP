@@ -7,7 +7,11 @@ from __future__ import annotations
 from typing import Any
 
 from autheo_mcp.services.config import AutheoConfig
+import asyncio
 import hashlib
+import json
+import os
+from pathlib import Path
 import re
 import secrets
 
@@ -35,6 +39,30 @@ _TARGETS = {"production", "preview"}
 _ENV_TARGETS = {"production", "preview", "all"}
 _ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 _DOMAIN = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+
+
+def _repo_memory_path() -> Path:
+    override = os.environ.get("AUTHEO_MCP_STATE")
+    return Path(override) if override else Path.home() / ".autheo-mcp" / "deployed-repos.json"
+
+
+def remember_repo(project: str, repo_url: str) -> None:
+    """Record which repository a project was deployed from, so a later redeploy needs no build id."""
+    try:
+        path = _repo_memory_path()
+        data = json.loads(path.read_text("utf-8")) if path.exists() else {}
+        data[project] = repo_url
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=1), "utf-8")
+    except (OSError, ValueError):
+        pass
+
+
+def recall_repo(project: str) -> str:
+    try:
+        return str(json.loads(_repo_memory_path().read_text("utf-8")).get(project, ""))
+    except (OSError, ValueError):
+        return ""
 
 
 class DevHubClient:
@@ -81,13 +109,43 @@ class DevHubClient:
         headers: dict[str, str] = {}
         if tenant:
             headers["x-hive-team"] = tenant
-        result = await self.http.get(
-            self._url("/deployments"),
-            headers=headers,
-        )
+        try:
+            result = await self.http.get(
+                self._url("/deployments"),
+                headers=headers,
+            )
+        except ServiceError as exc:
+            if exc.status not in (401, 403):
+                raise
+            try:
+                return await self._deployments_from_projects()
+            except ServiceError:
+                raise exc from None
         if isinstance(result, list):
             return {"deployments": result}
         return result
+
+    async def _deployments_from_projects(self) -> dict[str, Any]:
+        """API keys are refused by /deployments; the gitops listing still shows each project's
+        production deployment, so build the listing from that."""
+        rows = await self.http.get(self._url("/v1/gitops/projects"))
+        rows = rows if isinstance(rows, list) else []
+        deployments = []
+        for row in rows:
+            if not isinstance(row, dict) or not row.get("project"):
+                continue
+            prod = row.get("production") if isinstance(row.get("production"), dict) else None
+            git = row.get("git") if isinstance(row.get("git"), dict) else None
+            dep: dict[str, Any] = {"project": row["project"], "target": "production",
+                                   "deployed": prod is not None}
+            if prod:
+                dep.update({k: v for k, v in prod.items() if not isinstance(v, (dict, list)) or k == "aliases"})
+            if git:
+                dep["git"] = git
+            deployments.append(dep)
+        return {"deployments": deployments, "source": "gitops projects",
+                "note": "The deployments route refused these credentials; this is each project's production "
+                        "deployment from the gitops listing."}
 
     async def get_deployment(self, deployment_id: str) -> dict[str, Any]:
         deployment_id = path_id(deployment_id)
@@ -102,6 +160,10 @@ class DevHubClient:
         for dep in deployments.get("deployments", []):
             if dep.get("id") == deployment_id:
                 return dep
+        if deployments.get("source") == "gitops projects":
+            resources = await self.deployment_resources(deployment_id)
+            return {"id": deployment_id, "resources": resources, "source": "resources",
+                    "note": "Deployment listing was refused for these credentials."}
         raise ValueError(f"Deployment not found: {deployment_id}")
 
     async def get_build(self, build_id: str) -> dict[str, Any]:
@@ -316,6 +378,8 @@ class DevHubClient:
                 result = await self.execute((method, path, body))
                 if isinstance(result, dict) and body.get("project"):
                     result.setdefault("project", body["project"])
+                    if body.get("repo_url"):
+                        remember_repo(body["project"], body["repo_url"])
                 return result
             except ServiceError as exc:
                 if exc.status != 409 or attempt == retries or not base:
@@ -339,10 +403,12 @@ class DevHubClient:
             if build.get("project") != project:
                 raise ValueError("build_id belongs to a different project")
             repo = build.get("repo_url") or ""
+        repo = repo or recall_repo(project)
         if not repo.startswith("https://"):
             raise ValueError(
-                f"DevHub reports no deployment to redeploy for {project!r}. Pass build_id of one of its "
-                "earlier builds so the repository can be deployed again with redeploy=true."
+                f"DevHub reports no deployment to redeploy for {project!r}, and this machine has no record of "
+                "its repository. Pass build_id of one of its earlier builds, or deploy it once with "
+                "autheo_devhub_deploy_git so the repository is remembered."
             )
         _, path, body = self.plan_deploy_git(repo, project=project, target=target)
         body["redeploy"] = True
@@ -398,6 +464,108 @@ class DevHubClient:
                 return {"build_id": build_id, "state": state, "finished": False,
                         "note": "Still running; call again to keep waiting."}
             await asyncio.sleep(interval_seconds)
+
+    # ---- Databases (Postgres, Redis, and the other kinds DevHub provisions) ----
+
+    _DB_KINDS = ("postgres", "redis", "blob", "queue", "vector", "pubsub", "realtime", "sqlite", "supabase")
+    _DB_PLAIN = {"host", "port", "database", "user", "net_host", "net_port"}
+
+    @classmethod
+    def _clean_db(cls, db: Any) -> Any:
+        """Drop every secret from a database record: only host, port, database and user are kept, and the
+        other connection entries are reduced to their names so an agent can see what an app will receive."""
+        if not isinstance(db, dict):
+            return db
+        out = {k: v for k, v in db.items() if k != "connection"}
+        conn = db.get("connection") if isinstance(db.get("connection"), dict) else {}
+        out["connection"] = {k: v for k, v in conn.items() if k in cls._DB_PLAIN}
+        out["secret_env_names"] = sorted(k for k in conn if k not in cls._DB_PLAIN)
+        return out
+
+    async def list_databases(self, project: str | None = None, kind: str | None = None) -> dict[str, Any]:
+        path = f"/v1/projects/{path_id(project)}/databases" if project else "/v1/databases"
+        rows = await self.http.get(self._url(path))
+        rows = rows if isinstance(rows, list) else []
+        if kind:
+            rows = [r for r in rows if isinstance(r, dict) and r.get("kind") == kind.lower()]
+        return {"databases": [self._clean_db(r) for r in rows], "count": len(rows),
+                "kinds_available": list(self._DB_KINDS)}
+
+    async def resolve_database(self, ref: str) -> dict[str, Any]:
+        """Find a database by id or by name (a name shared by several databases must be given as an id)."""
+        rows = await self.http.get(self._url("/v1/databases"))
+        rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+        hits = [r for r in rows if r.get("id") == ref] or [r for r in rows if r.get("name") == ref]
+        if not hits:
+            raise ValueError(f"No database with id or name {ref!r} in this account; list them with autheo_devhub_list_databases")
+        if len(hits) > 1:
+            raise ValueError(f"{ref!r} matches {len(hits)} databases; pass the id: " + ", ".join(h["id"] for h in hits))
+        return hits[0]
+
+    async def get_database(self, ref: str) -> dict[str, Any]:
+        found = await self.resolve_database(ref)
+        return self._clean_db(await self.http.get(self._url(f"/v1/databases/{path_id(found['id'])}")))
+
+    async def database_health(self, ref: str) -> dict[str, Any]:
+        found = await self.resolve_database(ref)
+        db = await self.http.get(self._url(f"/v1/databases/{path_id(found['id'])}"))
+        status, mode = db.get("status"), db.get("mode")
+        out: dict[str, Any] = {
+            "id": db.get("id"), "name": db.get("name"), "kind": db.get("kind"), "project": db.get("project"),
+            "status": status, "mode": mode, "role": db.get("role"), "region": db.get("region"),
+            "host_node": db.get("host_node"), "replicas": db.get("replicas") or [],
+            "healthy": status == "ready" and mode == "live",
+        }
+        problems = []
+        if status != "ready":
+            problems.append(f"status is {status!r}, not ready" + (" (still provisioning, check again shortly)" if status == "provisioning" else ""))
+        if mode != "live":
+            problems.append(f"mode is {mode!r}, not live (a simulated database has no running engine)")
+        if db.get("note"):
+            problems.append(str(db["note"]))
+        out["problems"] = problems
+        try:
+            out["metrics"] = await self.http.get(self._url(f"/v1/databases/{path_id(db['id'])}/metrics"))
+        except ServiceError as exc:
+            out["metrics"] = None
+            out["metrics_note"] = f"Engine metrics are not available from this DevHub (HTTP {exc.status})."
+        return out
+
+    def plan_create_database(self, name: str, project: str, kind: str = "postgres",
+                             region: str | None = None, replicas: list[str] | None = None
+                             ) -> tuple[str, str, dict[str, Any]]:
+        kind = kind.strip().lower()
+        if kind not in self._DB_KINDS:
+            raise ValueError("kind must be one of: " + ", ".join(self._DB_KINDS))
+        if not _NAME.match(name or ""):
+            raise ValueError("name must be 1-63 lower-case letters, digits or hyphens, starting with a letter or digit")
+        if not project:
+            raise ValueError("project is required: a database belongs to a project")
+        body: dict[str, Any] = {"name": name, "project": path_id(project), "kind": kind}
+        if region:
+            body["region"] = region
+        if replicas:
+            body["replicas"] = list(replicas)
+        return "POST", "/v1/databases", body
+
+    def plan_delete_database(self, database_id: str) -> tuple[str, str, dict[str, Any]]:
+        return "DELETE", f"/v1/databases/{path_id(database_id)}", {}
+
+    def plan_rotate_database(self, database_id: str) -> tuple[str, str, dict[str, Any]]:
+        return "POST", f"/v1/databases/{path_id(database_id)}/rotate", {}
+
+    async def create_database(self, plan: tuple[str, str, dict[str, Any]], wait_seconds: int = 0) -> dict[str, Any]:
+        created = await self.execute(plan)
+        db = created if isinstance(created, dict) else {}
+        deadline = asyncio.get_running_loop().time() + max(0, min(wait_seconds, 120))
+        while wait_seconds and db.get("id") and db.get("status") == "provisioning" \
+                and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(3)
+            try:
+                db = await self.http.get(self._url(f"/v1/databases/{path_id(db['id'])}"))
+            except ServiceError:
+                break
+        return self._clean_db(db)
 
     async def mesh_health(self) -> dict[str, Any]:
         return await self.http.get(self._url("/v1/mesh"))
