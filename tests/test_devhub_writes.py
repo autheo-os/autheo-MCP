@@ -275,6 +275,8 @@ async def test_database_reads_never_return_secrets() -> None:
     respx.get(f"{BASE}/v1/databases").respond(200, json=[DB])
     respx.get(f"{BASE}/v1/databases/db_1").respond(200, json=DB)
     respx.get(f"{BASE}/v1/databases/db_1/metrics").respond(404)
+    respx.get(f"{BASE}/v1/gitops/projects").respond(200, json=[
+        {"project": "p", "settings": {"env": [{"key": "MAIN_DATABASE_URL"}, {"key": "OTHER"}]}}])
     c = DevHubClient(AutheoConfig())
     listing = await c.list_databases()
     got = await c.get_database("main")
@@ -282,6 +284,7 @@ async def test_database_reads_never_return_secrets() -> None:
     assert "SECRET" not in json.dumps([listing, got, health])
     assert got["secret_env_names"] == ["DATABASE_URL", "password"]
     assert health["healthy"] is True and health["metrics"] is None
+    assert health["attached_to_project"] is True and health["project_env_names"] == ["MAIN_DATABASE_URL"]
 
 
 @respx.mock
@@ -290,8 +293,9 @@ async def test_database_health_flags_problems() -> None:
     respx.get(f"{BASE}/v1/databases").respond(200, json=[sim])
     respx.get(f"{BASE}/v1/databases/db_1").respond(200, json=sim)
     respx.get(f"{BASE}/v1/databases/db_1/metrics").respond(200, json={"connections": 3})
+    respx.get(f"{BASE}/v1/gitops/projects").respond(200, json=[{"project": "p", "settings": {"env": []}}])
     out = await DevHubClient(AutheoConfig()).database_health("main")
-    assert out["healthy"] is False and len(out["problems"]) == 2 and out["metrics"] == {"connections": 3}
+    assert out["healthy"] is False and len(out["problems"]) == 3 and out["metrics"] == {"connections": 3}
 
 
 @respx.mock

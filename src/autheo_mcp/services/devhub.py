@@ -468,6 +468,7 @@ class DevHubClient:
     # ---- Databases (Postgres, Redis, and the other kinds DevHub provisions) ----
 
     _DB_KINDS = ("postgres", "redis", "blob", "queue", "vector", "pubsub", "realtime", "sqlite", "supabase")
+    _DB_ENV_NAMES = {"DATABASE_URL", "PRISMA_DATABASE_URL", "REDIS_URL", "DB_REST_TOKEN"}
     _DB_PLAIN = {"host", "port", "database", "user", "net_host", "net_port"}
 
     @classmethod
@@ -524,6 +525,20 @@ class DevHubClient:
         if db.get("note"):
             problems.append(str(db["note"]))
         out["problems"] = problems
+        if db.get("project"):
+            try:
+                rows = await self.http.get(self._url("/v1/gitops/projects"))
+                row = next((r for r in rows if isinstance(r, dict) and r.get("project") == db["project"]), None)
+                env = (row or {}).get("settings", {}).get("env", []) if row else []
+                names = sorted({e.get("key") or e.get("name") for e in env if isinstance(e, dict)} - {None})
+                prefix = re.sub(r"[^A-Z0-9]+", "_", str(db.get("name", "")).upper()) + "_"
+                mine = [n for n in names if n.startswith(prefix)] or [n for n in names if n in self._DB_ENV_NAMES]
+                out["attached_to_project"] = bool(mine)
+                out["project_env_names"] = mine
+                if not mine:
+                    problems.append("the project has no connection env vars for this database yet")
+            except ServiceError:
+                pass
         try:
             out["metrics"] = await self.http.get(self._url(f"/v1/databases/{path_id(db['id'])}/metrics"))
         except ServiceError as exc:
