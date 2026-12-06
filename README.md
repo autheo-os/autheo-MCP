@@ -1,12 +1,12 @@
 # Autheo MCP — agent trust inspection prototype
 
-Read-only MCP integration for Autheo DevHub and Marketplace. **48 tools / 5 resources**.
+Read-only MCP integration for Autheo DevHub and Marketplace. **49 tools / 5 resources**.
 Built against the two source repositories pinned in [references/SOURCES.json](references/SOURCES.json).
 
 ## Frontend website
 
 The [`frontend/`](frontend/README.md) directory contains the deployable product
-website: an introduction to Autheo MCP, a searchable catalog of all 55 tools,
+website: an introduction to Autheo MCP, a searchable catalog of all 56 tools,
 illustrative workflows, and platform-specific setup instructions.
 
 ```bash
@@ -77,7 +77,9 @@ curl -fsSL https://bootstrap.pypa.io/get-pip.py -o /tmp/get-pip.py
 
 ## DevHub write tools (opt-in)
 
-The default server is read-only (48 tools). Set `AUTHEO_ENABLE_WRITES=1` to add seven tools that change DevHub:
+The default server is read-only (49 tools). Set `AUTHEO_ENABLE_WRITES=1` to add seven tools that change DevHub:
+
+`autheo_devhub_check_project_name` (read-only) tells you whether a name is free and `autheo_devhub_get_project` now answers not-found for a name that does not exist. A deploy with no `project` gets a readable name derived from the repository, the same in the preview and the confirmed call, and `wait=true` waits for the build and returns its url.
 
 `autheo_devhub_deploy_git`, `autheo_devhub_redeploy_project`, `autheo_devhub_promote_deployment` (also rolls back),
 `autheo_devhub_set_env_var`, `autheo_devhub_delete_env_var`, `autheo_devhub_attach_domain` and `autheo_devhub_delete_project` (permanent; needs `confirm_name`).
@@ -181,7 +183,7 @@ python -m mypy src/autheo_mcp
 python review/smoke_upgrade.py
 ```
 
-The protocol check launches both module and console entrypoints, calls all 48 tools
+The protocol check launches both module and console entrypoints, calls all 49 tools
 against localhost fixtures, reads all five resources, checks semantic results and
 invalid input, and rejects any non-read HTTP operation except read JSON-RPC.
 See [docs/INTEGRATION-CONTRACTS.md](docs/INTEGRATION-CONTRACTS.md) for route evidence,

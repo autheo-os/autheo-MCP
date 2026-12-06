@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Any
 
 from autheo_mcp.services.config import AutheoConfig
+import hashlib
 import re
 import secrets
 
@@ -23,6 +24,13 @@ def random_project_name() -> str:
     return f"{secrets.choice(_ADJECTIVES)}-{secrets.choice(_NOUNS)}-{secrets.token_hex(2)}"
 
 
+def stable_project_name(repo_url: str, salt: int = 0) -> str:
+    """A readable name derived from the repository URL, so a preview and its confirmation agree."""
+    h = hashlib.sha256(f"{repo_url.strip().lower()}#{salt}".encode()).digest()
+    return f"{_ADJECTIVES[h[0] % len(_ADJECTIVES)]}-{_NOUNS[h[1] % len(_NOUNS)]}-{h[2:4].hex()}"
+
+
+_NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$")
 _TARGETS = {"production", "preview"}
 _ENV_TARGETS = {"production", "preview", "all"}
 _ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
@@ -122,19 +130,72 @@ class DevHubClient:
             "artifacts": build.get("artifacts", []),
         }
 
+    async def project_names(self) -> list[str] | None:
+        """Names of this account's projects, from the gitops listing (works with API keys).
+        None when the host refuses the listing."""
+        try:
+            data = await self.http.get(self._url("/v1/gitops/projects"))
+        except ServiceError:
+            return None
+        rows = data if isinstance(data, list) else data.get("projects", [])
+        return sorted({(r.get("project") if isinstance(r, dict) else r) for r in rows if r})
+
+    async def project_exists(self, name: str) -> bool | None:
+        names = await self.project_names()
+        return None if names is None else name in names
+
     async def get_project(self, project_id: str) -> dict[str, Any]:
+        # The settings route answers 200 with defaults for any name, so confirm the project exists.
+        if await self.project_exists(project_id) is False:
+            raise ServiceError(404, "not_found")
         return await self.http.get(
             self._url(f"/v1/projects/{path_id(project_id)}/settings")
         )
+
+    async def check_project_name(self, name: str) -> dict[str, Any]:
+        """Whether a project name can be used. Names are global across DevHub, so a name that is not
+        in this account's list may still be taken by someone else (a deploy would then answer 409)."""
+        name = name.strip()
+        valid = bool(_NAME.match(name))
+        names = await self.project_names()
+        exists = None if names is None else name in names
+        taken = [n for n in (names or []) if n.startswith(name + "-")][:5]
+        out: dict[str, Any] = {"name": name, "valid": valid, "exists_in_account": exists,
+                               "available": bool(valid and exists is False) if names is not None else None,
+                               "similar_in_account": taken}
+        if not valid:
+            out["hint"] = "use 1-64 lowercase letters, digits or hyphens, starting and ending with a letter or digit"
+        if exists or not valid:
+            out["suggestions"] = [random_project_name() for _ in range(3)]
+        if names is None:
+            out["note"] = "The host refused the project listing, so availability is unknown."
+        return out
+
+    async def pick_deploy_name(self, repo_url: str, project: str | None) -> tuple[str, bool | None]:
+        """The project name a deploy will use and whether it already exists in the account."""
+        if project and project.strip():
+            return project.strip(), await self.project_exists(project.strip())
+        names = await self.project_names()
+        for salt in range(8):
+            cand = stable_project_name(repo_url, salt)
+            if names is None or cand not in names:
+                return cand, (None if names is None else False)
+        return random_project_name(), False
 
     async def search_projects(
         self,
         query: str,
     ) -> list[dict[str, Any]]:
-        deployments = await self.list_deployments()
         query_lower = query.lower()
         results: list[dict[str, Any]] = []
         seen: set[str] = set()
+        try:
+            deployments = await self.list_deployments()
+        except ServiceError as exc:
+            if exc.status not in (401, 403):
+                raise
+            names = await self.project_names() or []
+            return [{"project_id": n, "deployment_id": None, "alias": None} for n in names if query_lower in n.lower()]
         for dep in deployments.get("deployments", []):
             project = dep.get("project", "")
             if project and query_lower in project.lower() and project not in seen:
@@ -158,6 +219,10 @@ class DevHubClient:
         raise NotImplementedError("The pinned DevHub has no /v1/estimate route; use a listing estimate")
 
     async def list_projects(self) -> dict[str, Any]:
+        names = await self.project_names()
+        if names is not None:
+            return {"projects": [{"id": n, "name": n} for n in names], "source": "gitops projects",
+                    "complete_inventory": True}
         try:
             deployments = await self.list_deployments()
         except ServiceError as exc:
@@ -196,7 +261,7 @@ class DevHubClient:
             path_id(project)
             body["project"] = project.strip()
         else:
-            body["project"] = random_project_name()
+            body["project"] = stable_project_name(body["repo_url"])
         for key, val in (("branch", branch), ("root_dir", root_dir), ("target", target), ("use_cache", use_cache)):
             if val is not None and val != "":
                 body[key] = val

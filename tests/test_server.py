@@ -98,6 +98,7 @@ async def test_autheo_get_provider(devhub_url: str) -> None:
 
 @respx.mock
 async def test_autheo_devhub_get_project(devhub_url: str) -> None:
+    respx.get(f"{devhub_url}/v1/gitops/projects").mock(return_value=httpx.Response(200, json=[{"project": "demo"}]))
     respx.get(f"{devhub_url}/v1/projects/demo/settings").mock(
         return_value=httpx.Response(200, json={"project": "demo", "runtime": "python"})
     )

@@ -60,6 +60,7 @@ async def test_write_surface_is_declared_not_read_only(app: FastMCP) -> None:
 
 @respx.mock
 async def test_preview_sends_nothing(app: FastMCP) -> None:
+    respx.get(f"{BASE}/v1/gitops/projects").respond(200, json=[{"project": "existing"}])
     route = respx.post(f"{BASE}/v1/git/deploy").respond(200, json={"build_id": "b1"})
     out = await call(app, "autheo_devhub_deploy_git", {"repo_url": "https://github.com/o/r", "project": "p"})
     assert out["dry_run"] is True and not route.called
@@ -68,6 +69,7 @@ async def test_preview_sends_nothing(app: FastMCP) -> None:
 
 @respx.mock
 async def test_confirmed_deploy_posts_with_credentials(app: FastMCP) -> None:
+    respx.get(f"{BASE}/v1/gitops/projects").respond(200, json=[{"project": "existing"}])
     route = respx.post(f"{BASE}/v1/git/deploy").respond(200, json={"build_id": "b1"})
     out = await call(app, "autheo_devhub_deploy_git",
                      {"repo_url": "https://github.com/o/r", "project": "p", "target": "preview", "confirm": True})
@@ -113,6 +115,7 @@ async def test_invalid_input_is_rejected(app: FastMCP, name: str, args: dict) ->
 
 @respx.mock
 async def test_list_projects_falls_back_to_configured_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    respx.get(f"{BASE}/v1/gitops/projects").respond(403)
     monkeypatch.setenv("AUTHEO_DEVHUB_PROJECTS", "beta, alpha")
     respx.get(f"{BASE}/deployments").respond(401, text="missing or invalid bearer token")
     out = await DevHubClient(AutheoConfig()).list_projects()
@@ -122,6 +125,7 @@ async def test_list_projects_falls_back_to_configured_names(monkeypatch: pytest.
 
 @respx.mock
 async def test_list_projects_without_config_still_errors_clearly() -> None:
+    respx.get(f"{BASE}/v1/gitops/projects").respond(403)
     respx.get(f"{BASE}/deployments").respond(401, text="no")
     with pytest.raises(Exception, match="AUTHEO_DEVHUB_PROJECTS"):
         await DevHubClient(AutheoConfig()).list_projects()
@@ -151,6 +155,7 @@ async def test_empty_project_gets_a_random_name(app: FastMCP) -> None:
 
 @respx.mock
 async def test_taken_name_is_retried_with_a_suffix(app: FastMCP) -> None:
+    respx.get(f"{BASE}/v1/gitops/projects").respond(200, json=[{"project": "existing"}])
     route = respx.post(f"{BASE}/v1/git/deploy").mock(side_effect=[
         httpx.Response(409, text="taken"), httpx.Response(409, text="taken"),
         httpx.Response(200, json={"build_id": "b9"})])
@@ -163,6 +168,7 @@ async def test_taken_name_is_retried_with_a_suffix(app: FastMCP) -> None:
 
 @respx.mock
 async def test_name_conflict_gives_up_after_retries_with_a_hint(app: FastMCP) -> None:
+    respx.get(f"{BASE}/v1/gitops/projects").respond(200, json=[{"project": "existing"}])
     respx.post(f"{BASE}/v1/git/deploy").respond(409, text="taken")
     with pytest.raises(Exception, match="already taken"):
         await app.call_tool("autheo_devhub_deploy_git",
@@ -197,6 +203,7 @@ async def test_redeploy_rejects_a_build_from_another_project(app: FastMCP) -> No
 
 @respx.mock
 async def test_delete_project_needs_matching_name(app: FastMCP) -> None:
+    respx.get(f"{BASE}/v1/gitops/projects").respond(200, json=[{"project": "p"}])
     route = respx.delete(f"{BASE}/v1/projects/p").respond(200, json={"ok": True})
     preview = await call(app, "autheo_devhub_delete_project", {"project": "p"})
     assert preview["dry_run"] is True and not route.called
@@ -205,3 +212,40 @@ async def test_delete_project_needs_matching_name(app: FastMCP) -> None:
     assert not route.called
     out = await call(app, "autheo_devhub_delete_project", {"project": "p", "confirm": True, "confirm_name": "p"})
     assert out["dry_run"] is False and route.called
+
+
+@respx.mock
+async def test_get_project_unknown_name_is_not_found_and_listing_is_used() -> None:
+    respx.get(f"{BASE}/v1/gitops/projects").respond(200, json=[{"project": "real"}])
+    respx.get(f"{BASE}/v1/projects/real/settings").respond(200, json={"ok": True})
+    respx.get(f"{BASE}/v1/projects/ghost/settings").respond(200, json={"ok": True})
+    client = DevHubClient(AutheoConfig())
+    assert (await client.get_project("real"))["ok"] is True
+    with pytest.raises(Exception, match="404"):
+        await client.get_project("ghost")
+    assert (await client.list_projects())["complete_inventory"] is True
+
+
+@respx.mock
+async def test_check_project_name_and_stable_preview_name(app: FastMCP) -> None:
+    respx.get(f"{BASE}/v1/gitops/projects").respond(200, json=[{"project": "taken"}, {"project": "taken-2"}])
+    client = DevHubClient(AutheoConfig())
+    free = await client.check_project_name("fresh")
+    used = await client.check_project_name("taken")
+    bad = await client.check_project_name("Bad Name")
+    assert free["available"] is True and used["available"] is False and used["suggestions"]
+    assert used["similar_in_account"] == ["taken-2"] and bad["valid"] is False
+    a = await call(app, "autheo_devhub_deploy_git", {"repo_url": "https://github.com/o/r"})
+    b = await call(app, "autheo_devhub_deploy_git", {"repo_url": "https://github.com/o/r"})
+    assert a["would_send"]["body"]["project"] == b["would_send"]["body"]["project"]
+    t = await call(app, "autheo_devhub_deploy_git", {"repo_url": "https://github.com/o/r", "project": "taken"})
+    assert t["project_exists"] is True and "warning" in t
+
+
+@respx.mock
+async def test_deploy_wait_returns_state_and_url(app: FastMCP) -> None:
+    respx.get(f"{BASE}/v1/gitops/projects").respond(200, json=[])
+    respx.post(f"{BASE}/v1/git/deploy").respond(200, json={"build_id": "b1", "project": "p"})
+    respx.get(f"{BASE}/v1/builds/b1").respond(200, json={"state": "ready", "project": "p", "alias": "p.apps.example.com", "deployment_id": "d1"})
+    out = await call(app, "autheo_devhub_deploy_git", {"repo_url": "https://github.com/o/r", "project": "p", "wait": True, "confirm": True})
+    assert out["result"]["state"] == "ready" and out["result"]["url"] == "https://p.apps.example.com"

@@ -25,6 +25,7 @@ _HINTS = {
         "that name is already taken; DevHub project names are global, so choose another "
         "or leave the name empty for a random one"
     ),
+    "not_found": "no project with that name in this account; check the name with autheo_devhub_check_project_name",
     "forbidden": "credentials accepted but not authorized for this team/resource",
     "anonymous": (
         "the request was served anonymously (x-hive-anon); configure DevHub credentials"

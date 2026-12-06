@@ -874,6 +874,14 @@ async def autheo_devhub_get_project(
 
 
 @mcp.tool(annotations=READ_ONLY)
+async def autheo_devhub_check_project_name(name: str) -> dict[str, Any]:
+    """
+    Check whether a DevHub project name is valid and unused in this account, with suggestions when it is not. Names are global across DevHub, so a name that is free here can still be taken by someone else.
+    """
+    return await _devhub.check_project_name(name)
+
+
+@mcp.tool(annotations=READ_ONLY)
 async def autheo_devhub_get_job(
     job_id: str,
 ) -> dict[str, Any]:
@@ -1198,9 +1206,28 @@ def _register_write_tools(app: FastMCP, devhub: DevHubClient | None = None) -> N
     async def autheo_devhub_deploy_git(repo_url: str, project: str | None = None,
                                        branch: str | None = None, root_dir: str | None = None,
                                        target: str | None = None, use_cache: bool | None = None,
-                                       confirm: bool = False) -> dict[str, Any]:
-        """Clone, build and deploy a public https Git repository to DevHub. Returns a build id; follow it with autheo_devhub_get_build and autheo_devhub_get_build_logs. Leave project empty for a random name (e.g. calm-heron-3fa9); if a name is taken a short suffix is added and the deploy retried. Previews unless confirm=true. target is production or preview; omit it to classify by branch."""
-        return await run(client.plan_deploy_git(repo_url, project, branch, root_dir, target, use_cache), confirm, deploy=True)
+                                       wait: bool = False, confirm: bool = False) -> dict[str, Any]:
+        """Clone, build and deploy a public https Git repository to DevHub. Leave project empty for a readable name derived from the repository (the same name in the preview and the confirmed call, skipping names already in your account); if a name is taken a short suffix is added and the deploy retried. The preview says whether the name already exists. With wait=true the confirmed call waits (up to 4 minutes) for the build and returns its state and url. Previews unless confirm=true. target is production or preview; omit it to classify by branch."""
+        plan = client.plan_deploy_git(repo_url, project, branch, root_dir, target, use_cache)
+        name, exists = await client.pick_deploy_name(repo_url, project)
+        plan[2]["project"] = name
+        if not confirm:
+            out = await run(plan, False)
+            out["project_exists"] = exists
+            if exists:
+                out["warning"] = ("This project already exists; deploying under this name will add a short suffix. "
+                                  "Use autheo_devhub_redeploy_project to rebuild it instead.")
+            return out
+
+        async def go() -> Any:
+            result = await client.execute_deploy(plan)
+            if wait and isinstance(result, dict) and result.get("build_id"):
+                built = await client.wait_for_build(result["build_id"], timeout_seconds=240)
+                result = {**result, **{k: built.get(k) for k in ("state", "finished", "alias", "deployment_id", "error")}}
+                if built.get("alias"):
+                    result["url"] = f"https://{built['alias']}"
+            return result
+        return await run(plan, True, runner=go)
 
     @app.tool(annotations=CHANGE)
     async def autheo_devhub_redeploy_project(project: str, target: str | None = None,
@@ -1237,7 +1264,12 @@ def _register_write_tools(app: FastMCP, devhub: DevHubClient | None = None) -> N
         plan = client.plan_delete_project(project)
         if confirm and confirm_name != project:
             raise ValueError("confirm_name must equal project to delete it")
-        return await run(plan, confirm)
+        exists = await client.project_exists(project)
+        if exists is False:
+            raise ValueError(f"No project named {project!r} in this account; nothing to delete")
+        out = await run(plan, confirm)
+        out["project_exists"] = exists
+        return out
 
     @app.tool(annotations=CHANGE)
     async def autheo_devhub_attach_domain(project: str, domain: str, confirm: bool = False) -> dict[str, Any]:

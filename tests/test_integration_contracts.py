@@ -37,6 +37,7 @@ def envelope(**kwargs):
 
 @respx.mock
 async def test_real_devhub_shapes_and_routes(cfg):
+    respx.get("https://devhub.test/v1/gitops/projects").respond(403)
     health = respx.get("https://devhub.test/healthz").respond(200, text="ok")
     respx.get("https://devhub.test/deployments").respond(200, json=[{"id": "d1", "project": "demo"}])
     respx.get("https://devhub.test/v1/builds/b1").respond(200, json={"id": "b1", "state": "Ready", "lines": [{"ts_ms": 1, "line": "a"}, {"ts_ms": 2, "line": "b"}, {"ts_ms": 3, "line": "c"}]})
@@ -234,7 +235,7 @@ def test_config_redacts_url_secrets(cfg):
 async def test_mcp_surface_has_annotations_and_no_mutations():
     tools = await server.mcp.list_tools()
     names = {tool.name for tool in tools}
-    assert len(names) == 48
+    assert len(names) == 49
     assert "autheo_marketplace_list_listings" in names
     assert not any("create_payment" in name or "submit_allocation" in name for name in names)
     assert all(tool.annotations.readOnlyHint for tool in tools)
