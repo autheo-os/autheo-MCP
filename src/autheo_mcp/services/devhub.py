@@ -469,7 +469,7 @@ class DevHubClient:
 
     _DB_KINDS = ("postgres", "redis", "blob", "queue", "vector", "pubsub", "realtime", "sqlite", "supabase")
     _DB_ENV_NAMES = {"DATABASE_URL", "PRISMA_DATABASE_URL", "REDIS_URL", "DB_REST_TOKEN"}
-    _DB_PLAIN = {"host", "port", "database", "user", "net_host", "net_port"}
+    _DB_PLAIN = {"host", "port", "database", "user", "net_host", "net_port", "endpoint", "engine", "file", "provider"}
 
     @classmethod
     def _clean_db(cls, db: Any) -> Any:
@@ -525,6 +525,18 @@ class DevHubClient:
         if db.get("note"):
             problems.append(str(db["note"]))
         out["problems"] = problems
+        warnings = []
+        conn = db.get("connection") if isinstance(db.get("connection"), dict) else {}
+        if db.get("kind") in ("postgres", "redis", "supabase") and not db.get("db_host"):
+            warnings.append("No public database hostname is configured (db_host is empty), so the connection string "
+                            "points at the node's internal network. Apps running in function sandboxes may not be able to reach it.")
+        endpoint = str(conn.get("endpoint") or "")
+        if endpoint.startswith("http"):
+            own = re.sub(r"^https?://([^/]+).*$", r"\1", self.config.devhub_url)
+            adv = re.sub(r"^https?://([^/]+).*$", r"\1", endpoint)
+            if own != adv:
+                warnings.append(f"The database advertises its endpoint on {adv}, but this DevHub is {own}; clients may need the address under {own}.")
+        out["warnings"] = warnings
         if db.get("project"):
             try:
                 rows = await self.http.get(self._url("/v1/gitops/projects"))

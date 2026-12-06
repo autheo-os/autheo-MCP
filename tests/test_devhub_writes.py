@@ -332,3 +332,15 @@ async def test_redeploy_404_uses_remembered_repo(app: FastMCP, tmp_path, monkeyp
     out = await call(app, "autheo_devhub_redeploy_project", {"project": "p", "confirm": True})
     assert json.loads(route.calls.last.request.content)["redeploy"] is True
     assert out["result"]["build_id"] == "b2"
+
+
+@respx.mock
+async def test_health_warns_when_apps_cannot_reach_the_database() -> None:
+    db = {**DB, "db_host": "", "connection": {**DB["connection"], "endpoint": "https://api.other.cloud/v1/sqlite/x/"}}
+    respx.get(f"{BASE}/v1/databases").respond(200, json=[db])
+    respx.get(f"{BASE}/v1/databases/db_1").respond(200, json=db)
+    respx.get(f"{BASE}/v1/databases/db_1/metrics").respond(404)
+    respx.get(f"{BASE}/v1/gitops/projects").respond(200, json=[])
+    out = await DevHubClient(AutheoConfig()).database_health("main")
+    assert out["healthy"] is True and len(out["warnings"]) == 2
+    assert "db_host is empty" in out["warnings"][0] and "api.other.cloud" in out["warnings"][1]
