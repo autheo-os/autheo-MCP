@@ -13,6 +13,11 @@ from __future__ import annotations
 import os
 from typing import Any
 
+PQC_IDENTITY_STATUS = (
+    "planned: hybrid Ed25519 + ML-DSA, not implemented in this MCP; "
+    "agent trust uses an Ed25519 pinned-issuer snapshot"
+)
+
 AUTHEO_NETWORK = os.getenv(
     "AUTHEO_NETWORK",
     "autheo-mainnet",
@@ -50,7 +55,8 @@ def get_network_metadata() -> dict[str, Any]:
             },
         },
         "identity": {
-            "pqc_identity": True,
+            "pqc_identity": False,
+            "pqc_identity_status": PQC_IDENTITY_STATUS,
             "decentralized_identity": True,
             "standard": "W3C DID",
         },
@@ -84,7 +90,8 @@ def get_capabilities() -> dict[str, Any]:
         "blockchain": True,
         "evm": True,
         "ibc": True,
-        "pqc_identity": True,
+        "pqc_identity": False,
+        "pqc_identity_status": PQC_IDENTITY_STATUS,
         "decentralized_identity": True,
         "compute_marketplace": True,
         "storage_marketplace": True,
@@ -163,7 +170,7 @@ Consensus: {metadata["architecture"]["layer_1"]["consensus"]}
 
 Identity
 --------
-Post-quantum identity: {metadata["identity"]["pqc_identity"]}
+Post-quantum identity: {metadata["identity"]["pqc_identity"]} ({metadata["identity"]["pqc_identity_status"]})
 Decentralized identity: {metadata["identity"]["decentralized_identity"]}
 Identity standard: {metadata["identity"]["standard"]}
 

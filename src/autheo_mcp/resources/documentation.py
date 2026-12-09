@@ -21,7 +21,7 @@ The architecture combines:
 - EVM compatibility
 - CometBFT consensus
 - IBC interoperability
-- Post-quantum identity infrastructure
+- Post-quantum identity (planned; not implemented in this MCP)
 - W3C decentralized identity
 - A decentralized compute and storage marketplace
 - DevHub / developer infrastructure
@@ -61,8 +61,9 @@ DevHub coordinates developer workloads and infrastructure operations.
 
 Identity
 --------
-Autheo includes post-quantum identity capabilities and decentralized
-identity infrastructure.
+Autheo plans post-quantum identity (hybrid Ed25519 + ML-DSA); this MCP does
+not implement it today and verifies Ed25519 pinned-issuer snapshots only.
+Decentralized identity infrastructure (W3C DID) is part of the ecosystem.
 
 Economic Layer
 --------------
