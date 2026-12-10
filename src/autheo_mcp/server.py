@@ -26,6 +26,7 @@ from mcp.types import ToolAnnotations
 
 from autheo_mcp.services.agent_trust import AgentTrustReader, guide
 from autheo_mcp.services.config import AutheoConfig
+from autheo_mcp.services import devhub_format as _fmt
 from autheo_mcp.services.devhub import DevHubClient, format_deployment, format_job, format_nodes
 from autheo_mcp.services.marketplace import MarketplaceClient
 from autheo_mcp.services.marketplace_api import MarketplaceAPIClient
@@ -76,6 +77,34 @@ READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotent
 # ============================================================================
 # Health / Server Information
 # ============================================================================
+
+@mcp.tool(annotations=READ_ONLY)
+def autheo_devhub_format_template(project: str, site_dir: str = "site") -> dict[str, Any]:
+    """Return every file of a DevHub-format-compatible static project (template).
+
+    Use this to start a new site that deploys on DevHub as is: root vercel.json, fluid.json,
+    root index.html redirect, .vercelignore, and a site folder with its own vercel.json, index.html,
+    styles.css and favicon.svg. Pure and read-only: it returns {path: text} and writes nothing;
+    write the files yourself, then call autheo_devhub_format_check. Apps are served at
+    https://<project>.couchflare.app.
+
+    Args:
+        project: Lower-case name (letters, digits, hyphens). Becomes fluid.json "project".
+        site_dir: Folder served as is (default "site"; "dist" for generated output).
+    """
+    return _fmt.scaffold(project, site_dir)
+
+
+@mcp.tool(annotations=READ_ONLY)
+def autheo_devhub_format_check(files: dict[str, str]) -> dict[str, Any]:
+    """Check a set of files against the DevHub static format before deploying.
+
+    Pass {relative path: file text} for the repository (at least the config files and the site
+    pages). Returns compatible true/false and one result per rule (ok, warn, fail) with the fix
+    in the detail. Pure and read-only; nothing is uploaded.
+    """
+    return _fmt.check(files)
+
 
 @mcp.tool(annotations=READ_ONLY)
 async def autheo_get_server_info() -> dict[str, Any]:
