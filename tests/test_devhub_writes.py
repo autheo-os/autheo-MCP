@@ -260,15 +260,15 @@ async def test_deploy_wait_returns_state_and_url(app: FastMCP) -> None:
 
 @respx.mock
 async def test_deploy_url_uses_apps_domain_not_reported_alias(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("AUTHEO_APPS_DOMAIN", "couchflare.com")
+    monkeypatch.setenv("AUTHEO_APPS_DOMAIN", "couchflare.app")
     app = FastMCP("test")
     server._register_write_tools(app, DevHubClient(AutheoConfig()))
     respx.get(f"{BASE}/v1/gitops/projects").respond(200, json=[])
     respx.post(f"{BASE}/v1/git/deploy").respond(200, json={"build_id": "b1", "project": "p"})
     respx.get(f"{BASE}/v1/builds/b1").respond(200, json={"state": "ready", "project": "p", "alias": "p.apps.autheo.com"})
-    respx.get("https://p.couchflare.com").respond(200, text="ok")
+    respx.get("https://p.couchflare.app").respond(200, text="ok")
     out = await call(app, "autheo_devhub_deploy_git", {"repo_url": "https://github.com/o/r", "project": "p", "wait": True, "confirm": True})
-    assert out["result"]["url"] == "https://p.couchflare.com"
+    assert out["result"]["url"] == "https://p.couchflare.app"
     assert out["result"]["alias_reported_by_devhub"] == "p.apps.autheo.com"
 
 

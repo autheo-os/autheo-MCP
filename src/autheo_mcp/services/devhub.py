@@ -446,7 +446,7 @@ class DevHubClient:
 
     def public_url(self, project: str | None, alias: str | None = None) -> str | None:
         """The address a deployed app answers on. With an apps domain configured (the dev profile uses
-        couchflare.com) that is https://<project>.<apps_domain>; otherwise the alias DevHub reports."""
+        couchflare.app) that is https://<project>.<apps_domain>; otherwise the alias DevHub reports."""
         domain = self.config.apps_domain
         if domain and project:
             return f"https://{project}.{domain}"

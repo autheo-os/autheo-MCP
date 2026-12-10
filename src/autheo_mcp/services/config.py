@@ -21,7 +21,7 @@ PROFILES: dict[str, dict[str, str]] = {
     "local": {},
     "dev": {
         "AUTHEO_DEVHUB_URL": "https://couchflare.com/cloud",
-        "AUTHEO_APPS_DOMAIN": "couchflare.com",
+        "AUTHEO_APPS_DOMAIN": "couchflare.app",
         "AUTHEO_NETWORK": "autheo-devnet",
     },
 }
@@ -74,7 +74,8 @@ class AutheoConfig:
 
         # Public domain deployed apps are served from: https://<project>.<apps_domain>. The hosted DevHub
         # reports an alias (e.g. *.apps.autheo.com) that is not the address the app answers on, so the
-        # dev profile serves apps from couchflare.com. Empty means: trust the alias DevHub reports.
+        # dev profile serves apps from couchflare.app (couchflare.com is the dashboard and API host, and
+        # answers 200 for any hostname, so it must not be used to check an app). Empty means: trust the alias.
         self.apps_domain: str = _env(
             "AUTHEO_APPS_DOMAIN", _profile_default(p, "AUTHEO_APPS_DOMAIN", "")
         ).strip(".").lower()
