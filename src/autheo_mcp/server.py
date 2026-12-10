@@ -21,7 +21,7 @@ import math
 from contextlib import asynccontextmanager
 from typing import Any
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ToolAnnotations
 
 from autheo_mcp.services.agent_trust import AgentTrustReader, guide
@@ -1224,8 +1224,9 @@ def _register_write_tools(app: FastMCP, devhub: DevHubClient | None = None) -> N
     async def autheo_devhub_deploy_git(repo_url: str, project: str | None = None,
                                        branch: str | None = None, root_dir: str | None = None,
                                        target: str | None = None, use_cache: bool | None = None,
-                                       wait: bool = False, confirm: bool = False) -> dict[str, Any]:
-        """Clone, build and deploy a public https Git repository to DevHub. Leave project empty for a readable name derived from the repository (the same name in the preview and the confirmed call, skipping names already in your account); if a name is taken a short suffix is added and the deploy retried. The preview says whether the name already exists. With wait=true the confirmed call waits (up to 4 minutes) for the build and returns its state and url. Previews unless confirm=true. target is production or preview; omit it to classify by branch."""
+                                       wait: bool = False, confirm: bool = False,
+                                       ctx: Context | None = None) -> dict[str, Any]:
+        """Clone, build and deploy a public https Git repository to DevHub. Leave project empty for a readable name derived from the repository (the same name in the preview and the confirmed call, skipping names already in your account); if a name is taken a short suffix is added and the deploy retried. The preview says whether the name already exists. With wait=true the confirmed call waits (up to 4 minutes) for the build and returns its state and url, streaming progress and build-log lines while it runs and probing the url when ready (the url is https://<project>.<apps domain>, couchflare.com on the dev profile). Previews unless confirm=true. target is production or preview; omit it to classify by branch."""
         plan = client.plan_deploy_git(repo_url, project, branch, root_dir, target, use_cache)
         name, exists = await client.pick_deploy_name(repo_url, project)
         plan[2]["project"] = name
@@ -1237,13 +1238,43 @@ def _register_write_tools(app: FastMCP, devhub: DevHubClient | None = None) -> N
                                   "Use autheo_devhub_redeploy_project to rebuild it instead.")
             return out
 
+        async def say(message: str, progress: float | None = None) -> None:
+            """Feedback while deploying: an MCP log message plus a progress tick the client may show."""
+            if ctx is None:
+                return
+            try:
+                await ctx.info(message)
+                if progress is not None:
+                    await ctx.report_progress(progress, 100, message)
+            except Exception:  # feedback must never fail a deploy
+                pass
+
         async def go() -> Any:
+            await say(f"Deploying {repo_url} as {name} ...", 5)
             result = await client.execute_deploy(plan)
+            await say(f"Build {result.get('build_id') if isinstance(result, dict) else '?'} started", 15)
             if wait and isinstance(result, dict) and result.get("build_id"):
-                built = await client.wait_for_build(result["build_id"], timeout_seconds=240)
-                result = {**result, **{k: built.get(k) for k in ("state", "finished", "alias", "deployment_id", "error")}}
-                if built.get("alias"):
-                    result["url"] = f"https://{built['alias']}"
+                ticks = {"n": 0}
+
+                async def on_update(state: Any, fresh: list[str]) -> None:
+                    ticks["n"] += 1
+                    for line in fresh:
+                        await say(line)
+                    await say(f"Build state: {state}", min(90, 15 + ticks["n"] * 5))
+
+                built = await client.wait_for_build(result["build_id"], timeout_seconds=240, on_update=on_update)
+                result = {**result, **{k: built.get(k) for k in ("state", "finished", "alias", "deployment_id",
+                                                                 "error", "log_tail", "url")}}
+                if built.get("url"):
+                    result["alias_reported_by_devhub"] = built.get("alias")
+                    if built.get("state") == "ready":
+                        await say(f"Build ready; checking {built['url']} ...", 95)
+                        result["live_check"] = await client.probe_url(built["url"])
+                        ok = result["live_check"].get("reachable")
+                        await say(f"{built['url']} is live" if ok else
+                                  f"{built['url']} not answering yet (TLS or DNS may still be settling)", 100)
+                    else:
+                        await say(f"Build {built.get('state')}: {built.get('error')}", 100)
             return result
         return await run(plan, True, runner=go)
 

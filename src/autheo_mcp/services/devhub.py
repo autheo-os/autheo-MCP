@@ -444,24 +444,56 @@ class DevHubClient:
         result = await self.http.get(self._url("/v1/functions"))
         return {"functions": result} if isinstance(result, list) else result
 
+    def public_url(self, project: str | None, alias: str | None = None) -> str | None:
+        """The address a deployed app answers on. With an apps domain configured (the dev profile uses
+        couchflare.com) that is https://<project>.<apps_domain>; otherwise the alias DevHub reports."""
+        domain = self.config.apps_domain
+        if domain and project:
+            return f"https://{project}.{domain}"
+        return f"https://{alias}" if alias else None
+
+    @staticmethod
+    async def probe_url(url: str, timeout: float = 15.0) -> dict[str, Any]:
+        """One bounded GET so a deploy result says whether the URL answers, not just that a build finished."""
+        import httpx
+        try:
+            async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as c:
+                r = await c.get(url)
+            return {"reachable": r.status_code < 500, "status": r.status_code}
+        except httpx.HTTPError as exc:
+            return {"reachable": False, "error": type(exc).__name__}
+
     async def wait_for_build(self, build_id: str, timeout_seconds: int = 60,
-                             interval_seconds: float = 3.0) -> dict[str, Any]:
-        """Poll a build until it reaches a final state or the (bounded) timeout passes."""
+                             interval_seconds: float = 3.0, on_update: Any = None) -> dict[str, Any]:
+        """Poll a build until it reaches a final state or the (bounded) timeout passes.
+
+        on_update(state, new_lines) is awaited on every poll so a caller can stream feedback (the new
+        build-log lines since the last poll); the result carries the last log lines and the public url."""
         import asyncio
         import time
         if not 1 <= timeout_seconds <= 300:
             raise ValueError("timeout_seconds must be between 1 and 300")
         final = {"ready", "error", "failed", "canceled"}
         deadline = time.monotonic() + timeout_seconds
+        seen = 0
         while True:
             build = await self.get_build(build_id)
             state = build.get("state") or build.get("status")
+            lines = build.get("lines", build.get("logs", [])) or []
+            texts = [(ln.get("line") if isinstance(ln, dict) else str(ln)) for ln in lines]
+            texts = [t for t in texts if t]
+            fresh, seen = texts[seen:], max(seen, len(texts))
+            if on_update is not None:
+                await on_update(state, fresh)
             if state in final:
                 return {"build_id": build_id, "state": state, "finished": True,
                         "project": build.get("project"), "alias": build.get("alias"),
-                        "deployment_id": build.get("deployment_id"), "error": build.get("error")}
+                        "url": self.public_url(build.get("project"), build.get("alias")),
+                        "deployment_id": build.get("deployment_id"), "error": build.get("error"),
+                        "log_tail": texts[-8:]}
             if time.monotonic() >= deadline:
                 return {"build_id": build_id, "state": state, "finished": False,
+                        "log_tail": texts[-8:],
                         "note": "Still running; call again to keep waiting."}
             await asyncio.sleep(interval_seconds)
 

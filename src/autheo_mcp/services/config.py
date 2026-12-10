@@ -21,6 +21,7 @@ PROFILES: dict[str, dict[str, str]] = {
     "local": {},
     "dev": {
         "AUTHEO_DEVHUB_URL": "https://couchflare.com/cloud",
+        "AUTHEO_APPS_DOMAIN": "couchflare.com",
         "AUTHEO_NETWORK": "autheo-devnet",
     },
 }
@@ -70,6 +71,13 @@ class AutheoConfig:
             "AUTHEO_DEVHUB_URL",
             _profile_default(p, "AUTHEO_DEVHUB_URL", "http://127.0.0.1:8786"),
         )
+
+        # Public domain deployed apps are served from: https://<project>.<apps_domain>. The hosted DevHub
+        # reports an alias (e.g. *.apps.autheo.com) that is not the address the app answers on, so the
+        # dev profile serves apps from couchflare.com. Empty means: trust the alias DevHub reports.
+        self.apps_domain: str = _env(
+            "AUTHEO_APPS_DOMAIN", _profile_default(p, "AUTHEO_APPS_DOMAIN", "")
+        ).strip(".").lower()
 
         # Marketplace service endpoint. Defaults to the same DevHub listener
         # because the Marketplace private API is served from the same node.
@@ -158,6 +166,7 @@ class AutheoConfig:
             "marketplace_session_configured": bool(self.marketplace_bearer_token),
             "price_feed_url": self.safe_url(self.price_feed_url) or None,
             "devhub_url": self.safe_url(self.devhub_url),
+            "apps_domain": self.apps_domain or None,
             "marketplace_url": self.safe_url(self.marketplace_url),
             "oracle_url": self.safe_url(self.oracle_url),
             "hive_jwt_configured": bool(self.hive_jwt),

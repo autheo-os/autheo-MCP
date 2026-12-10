@@ -21,6 +21,7 @@ def env(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in ("AUTHEO_ENABLE_WRITES", "AUTHEO_DEVHUB_PROJECTS", "AUTHEO_HIVE_JWT"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("AUTHEO_PROFILE", "dev")
+    monkeypatch.setenv("AUTHEO_APPS_DOMAIN", "")  # trust DevHub's alias unless a test sets a domain
     monkeypatch.setenv("AUTHEO_HIVE_API_KEY", "hive_fixture")
     monkeypatch.setenv("AUTHEO_HIVE_TEAM", "team-x")
 
@@ -249,9 +250,26 @@ async def test_check_project_name_and_stable_preview_name(app: FastMCP) -> None:
 async def test_deploy_wait_returns_state_and_url(app: FastMCP) -> None:
     respx.get(f"{BASE}/v1/gitops/projects").respond(200, json=[])
     respx.post(f"{BASE}/v1/git/deploy").respond(200, json={"build_id": "b1", "project": "p"})
-    respx.get(f"{BASE}/v1/builds/b1").respond(200, json={"state": "ready", "project": "p", "alias": "p.apps.example.com", "deployment_id": "d1"})
+    respx.get(f"{BASE}/v1/builds/b1").respond(200, json={"state": "ready", "project": "p", "alias": "p.apps.example.com", "deployment_id": "d1", "lines": [{"line": "Deployment ready."}]})
+    respx.get("https://p.apps.example.com").respond(200, text="ok")
     out = await call(app, "autheo_devhub_deploy_git", {"repo_url": "https://github.com/o/r", "project": "p", "wait": True, "confirm": True})
     assert out["result"]["state"] == "ready" and out["result"]["url"] == "https://p.apps.example.com"
+    assert out["result"]["log_tail"] == ["Deployment ready."]
+    assert out["result"]["live_check"] == {"reachable": True, "status": 200}
+
+
+@respx.mock
+async def test_deploy_url_uses_apps_domain_not_reported_alias(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AUTHEO_APPS_DOMAIN", "couchflare.com")
+    app = FastMCP("test")
+    server._register_write_tools(app, DevHubClient(AutheoConfig()))
+    respx.get(f"{BASE}/v1/gitops/projects").respond(200, json=[])
+    respx.post(f"{BASE}/v1/git/deploy").respond(200, json={"build_id": "b1", "project": "p"})
+    respx.get(f"{BASE}/v1/builds/b1").respond(200, json={"state": "ready", "project": "p", "alias": "p.apps.autheo.com"})
+    respx.get("https://p.couchflare.com").respond(200, text="ok")
+    out = await call(app, "autheo_devhub_deploy_git", {"repo_url": "https://github.com/o/r", "project": "p", "wait": True, "confirm": True})
+    assert out["result"]["url"] == "https://p.couchflare.com"
+    assert out["result"]["alias_reported_by_devhub"] == "p.apps.autheo.com"
 
 
 @respx.mock
