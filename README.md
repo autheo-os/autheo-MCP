@@ -94,7 +94,7 @@ and `autheo_devhub_get_build_logs`. Blockchain write tools are not included; the
 
 ## Hosted DevHub (couchflare.com)
 
-**Starting a DevHub-compatible project.** `autheo_devhub_format_template(project, site_dir)` returns every file of a static project that deploys on DevHub as is (root and inner `vercel.json`, `fluid.json`, root redirect, `.vercelignore`, a starter site); `autheo_devhub_format_check(files)` checks a `{path: text}` file set against the format and says what to fix. Both are pure and read-only: the agent writes the files. Format reference: https://github.com/autheo-os/devhub-format.
+**Starting a DevHub-compatible project.** `autheo_devhub_format_template(project, site_dir)` returns every file of a static project that deploys on DevHub as is (one `vercel.json`, `fluid.json`, root redirect, `.vercelignore`, a starter site); `autheo_devhub_format_check(files)` checks a `{path: text}` file set against the format and says what to fix. Both are pure and read-only: the agent writes the files. Format reference: https://github.com/autheo-os/devhub-format.
 
 **Where a deployed app lives.** The hosted DevHub deploys each project to
 `https://<project>.couchflare.app`. `couchflare.com` is the backup address of the DevHub

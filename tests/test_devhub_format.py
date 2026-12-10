@@ -6,7 +6,7 @@ def test_template_passes_check():
     t = f.scaffold("my-app")
     r = f.check(t["files"])
     assert r["compatible"], r
-    assert "site/vercel.json" in t["files"]
+    assert "vercel.json" in t["files"] and "site/vercel.json" not in t["files"]
 
 
 def test_custom_site_dir():

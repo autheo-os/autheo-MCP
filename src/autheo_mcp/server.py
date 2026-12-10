@@ -83,7 +83,7 @@ def autheo_devhub_format_template(project: str, site_dir: str = "site") -> dict[
     """Return every file of a DevHub-format-compatible static project (template).
 
     Use this to start a new site that deploys on DevHub as is: root vercel.json, fluid.json,
-    root index.html redirect, .vercelignore, and a site folder with its own vercel.json, index.html,
+    root index.html redirect, .vercelignore, and a site folder with index.html,
     styles.css and favicon.svg. Pure and read-only: it returns {path: text} and writes nothing;
     write the files yourself, then call autheo_devhub_format_check. Apps are served at
     https://<project>.couchflare.app.

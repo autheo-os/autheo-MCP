@@ -45,7 +45,6 @@ def scaffold(project: str, site_dir: str = "site") -> dict[str, Any]:
                        '<meta http-equiv="refresh" content="0; url=%s/"></head><body><p>Redirecting to <a href="%s/">%s</a>.</p></body></html>\n'
                        % (project, s, s, s, project)),
         ".vercelignore": "/_src/\n/README.md\n",
-        s + "/vercel.json": _vercel("."),
         s + "/index.html": ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
                             '<title>%s</title><link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="styles.css">'
                             '</head><body><main><h1>%s</h1><p>Replace this page. Commit and push.</p></main></body></html>\n' % (project, project)),
@@ -109,12 +108,14 @@ def check(files: dict[str, str]) -> dict[str, Any]:
         else:
             ok("site folder", "%s/index.html present" % site)
         iv, e2 = load(site + "/vercel.json")
-        if e2:
+        if e2 == "missing":
+            ok("vercel.json", "one file is enough; a second one inside %s/ is optional" % site)
+        elif e2:
             bad("inner vercel.json", "%s/vercel.json %s" % (site, e2))
         elif iv.get("outputDirectory") != ".":
-            bad("inner vercel.json", 'outputDirectory must be "."')
+            bad("inner vercel.json", 'if kept, outputDirectory must be "." (or delete the file)')
         else:
-            ok("inner vercel.json", 'outputDirectory "."')
+            ok("inner vercel.json", "optional file present and correct")
     f, err = load("fluid.json")
     if err:
         bad("fluid.json", err)
