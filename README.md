@@ -95,12 +95,12 @@ and `autheo_devhub_get_build_logs`. Blockchain write tools are not included; the
 ## Hosted DevHub (couchflare.com)
 
 **Where a deployed app lives.** The hosted DevHub deploys each project to
-`https://<project>.couchflare.app`. `couchflare.com` is the dashboard and API host
-(`https://couchflare.com/cloud`), not an app address, and it answers 200 for any
-hostname, so never use it to check an app. The build result may also report an alias
-such as `<project>.apps.autheo.com`; that name is not what the app answers on. With
-`AUTHEO_PROFILE=dev` the deploy tools return the `couchflare.app` address and probe it.
-Set `AUTHEO_APPS_DOMAIN` to use a different apps domain.
+`https://<project>.couchflare.app`. `couchflare.com` is the backup address of the DevHub
+dashboard and API (`https://couchflare.com/cloud`; the main address is
+`https://dev.autheo.com/cloud`), not an app address, and it answers 200 for any
+hostname, so never use it to check an app. With `AUTHEO_PROFILE=dev` the deploy tools
+return the `couchflare.app` address and probe it. Set `AUTHEO_APPS_DOMAIN` to use a
+different apps domain.
 
 The hosted DevHub serves the Hive admin API under the **`/cloud`** prefix of its
 web origin. The bare origin redirects to Clerk sign-in, so pointing
