@@ -1,6 +1,6 @@
 # Autheo MCP — agent trust inspection prototype
 
-Read-only MCP integration for Autheo DevHub and Marketplace. **54 tools / 5 resources**.
+Read-only MCP integration for Autheo DevHub and Marketplace. **60 tools / 5 resources**.
 Built against the two source repositories pinned in [references/SOURCES.json](references/SOURCES.json).
 
 ## Frontend website
@@ -75,9 +75,28 @@ curl -fsSL https://bootstrap.pypa.io/get-pip.py -o /tmp/get-pip.py
 .venv/bin/python -m pip install -e '.[dev,trust]'
 ```
 
+## Autheo testnet
+
+Six read tools target the public Autheo testnet (EVM chain id 21270, Cosmos chain `autheo_21270-1`) and are always
+on. They use fixed testnet endpoints (override with `AUTHEO_TESTNET_EVM_RPC`, `_COSMOS_RPC`, `_REST`, `_EXPLORER`, `_FAUCET`),
+so they cannot reach another network whatever `AUTHEO_PROFILE` says. `AUTHEO_PROFILE=testnet` also points the generic
+chain tools at the testnet and sets the bank denom to `aauth`.
+
+| Tool | What it does |
+| --- | --- |
+| `autheo_testnet_status` | Live health: chain ids, block heights, gas price, sync, app version, bonded stake, explorer totals, faucet |
+| `autheo_testnet_balance` | THEO balance for a `0x...` or `tautheo1...` address |
+| `autheo_testnet_evm_rpc` | Allow-listed read-only EVM JSON-RPC methods |
+| `autheo_testnet_cosmos_query` | GET on Cosmos REST (`/cosmos/`, `/ethermint/`, `/ibc/`, `/autheo/`) |
+| `autheo_testnet_explorer` | GET on the Blockscout v2 API |
+| `autheo_testnet_faucet_info` | Faucet URL (a web form; not automated) |
+
+With `AUTHEO_ENABLE_WRITES=1` two more tools relay a transaction that was **already signed**: `autheo_testnet_send_raw_transaction`
+and `autheo_testnet_broadcast_cosmos_tx`. Both preview unless `confirm=true`, check the endpoint's chain id first, and hold no key.
+
 ## DevHub write tools (opt-in)
 
-The default server is read-only (54 tools). Set `AUTHEO_ENABLE_WRITES=1` to add ten tools that change DevHub:
+The default server is read-only (60 tools). Set `AUTHEO_ENABLE_WRITES=1` to add ten tools that change DevHub:
 
 `autheo_devhub_check_project_name` (read-only) tells you whether a name is free and `autheo_devhub_get_project` now answers not-found for a name that does not exist. A deploy with no `project` gets a readable name derived from the repository, the same in the preview and the confirmed call, and `wait=true` waits for the build and returns its url.
 

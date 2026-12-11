@@ -66,7 +66,7 @@ python -m mypy src/autheo_mcp
 python review/smoke_upgrade.py
 ```
 
-The normal protocol smoke test checks **54 tools and 5 resources** through both
+The normal protocol smoke test checks **60 tools and 5 resources** through both
 entrypoints. Without snapshot configuration the new read tools report unconfigured.
 For configured end-to-end coverage, install both sibling projects in one test venv
 and run `python /path/to/autheo-agent-environment/review/smoke_mcp_bridge.py`.

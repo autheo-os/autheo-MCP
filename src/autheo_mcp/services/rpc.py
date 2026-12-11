@@ -112,8 +112,9 @@ class RpcClient:
     async def get_balance(
         self,
         address: str,
-        denom: str = "utheo",
+        denom: str | None = None,
     ) -> dict[str, Any]:
+        denom = denom or self.config.denom
         base = self.config.rest_url.rstrip("/")
         url = f"{base}/cosmos/bank/v1beta1/balances/{path_id(address)}"
         try:

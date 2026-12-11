@@ -24,6 +24,14 @@ PROFILES: dict[str, dict[str, str]] = {
         "AUTHEO_APPS_DOMAIN": "couchflare.app",
         "AUTHEO_NETWORK": "autheo-devnet",
     },
+    # Public Autheo testnet (EVM chain id 21270). Points the generic chain tools at it.
+    "testnet": {
+        "AUTHEO_NETWORK": "autheo-testnet",
+        "AUTHEO_RPC_URL": "https://cosmos-rpc.testnet.autheo.com",
+        "AUTHEO_REST_URL": "https://rest.testnet.autheo.com",
+        "AUTHEO_EVM_RPC_URL": "https://rpc.testnet.autheo.com",
+        "AUTHEO_DENOM": "aauth",
+    },
 }
 
 
@@ -50,11 +58,11 @@ class AutheoConfig:
         # Cosmos/CometBFT RPC endpoint.
         self.rpc_url: str = _env(
             "AUTHEO_RPC_URL",
-            "http://127.0.0.1:26657",
+            _profile_default(p, "AUTHEO_RPC_URL", "http://127.0.0.1:26657"),
         )
 
         # Cosmos REST is a distinct service; never append ports to an RPC URL.
-        self.rest_url = _env("AUTHEO_REST_URL", "http://127.0.0.1:1317")
+        self.rest_url = _env("AUTHEO_REST_URL", _profile_default(p, "AUTHEO_REST_URL", "http://127.0.0.1:1317"))
         self.marketplace_api_url = _env("AUTHEO_MARKETPLACE_API_URL", "")
         self.marketplace_bearer_token = _env("AUTHEO_MARKETPLACE_BEARER_TOKEN", "")
         self.marketplace_ca_file = _env("AUTHEO_MARKETPLACE_CA_FILE", "")
@@ -64,7 +72,9 @@ class AutheoConfig:
         self.price_feed_url = _env("AUTHEO_PRICE_FEED_URL", "")
 
         # EVM JSON-RPC endpoint.
-        self.evm_rpc_url: str = _env("AUTHEO_EVM_RPC_URL", "")
+        self.evm_rpc_url: str = _env("AUTHEO_EVM_RPC_URL", _profile_default(p, "AUTHEO_EVM_RPC_URL", ""))
+        # Native bank denom used by the generic balance tool.
+        self.denom: str = _env("AUTHEO_DENOM", _profile_default(p, "AUTHEO_DENOM", "utheo"))
 
         # DevHub / Hive Admin API endpoint (loopback/private).
         self.devhub_url: str = _env(

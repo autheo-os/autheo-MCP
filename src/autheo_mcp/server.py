@@ -32,6 +32,7 @@ from autheo_mcp.services.marketplace import MarketplaceClient
 from autheo_mcp.services.marketplace_api import MarketplaceAPIClient
 from autheo_mcp.services.oracle import OracleClient
 from autheo_mcp.services.rpc import RpcClient
+from autheo_mcp.services import testnet as _tn
 
 # ============================================================================
 # Configuration
@@ -51,6 +52,7 @@ _oracle = OracleClient(_cfg, _devhub)
 _marketplace = MarketplaceClient(_cfg)
 _rpc = RpcClient(_cfg)
 _market = MarketplaceAPIClient(_cfg)
+_testnet = _tn.TestnetClient()
 
 
 # ============================================================================
@@ -67,6 +69,7 @@ async def lifespan(app: FastMCP):
         await _marketplace.http.close()
         await _market.close()
         await _rpc.close()
+        await _testnet.close()
 
 
 mcp = FastMCP("Autheo", lifespan=lifespan)
@@ -1391,6 +1394,97 @@ def _register_write_tools(app: FastMCP, devhub: DevHubClient | None = None) -> N
 
 if _cfg.enable_writes:
     _register_write_tools(mcp)
+
+
+# ============================================================================
+# Autheo testnet (chain id 21270). Fixed to the testnet endpoints, whatever AUTHEO_PROFILE says.
+# ============================================================================
+
+async def _tn_guard(fn: Any) -> dict[str, Any]:
+    try:
+        return {"network": "autheo-testnet", "result": await fn()}
+    except (_tn.TestnetError, ValueError) as exc:
+        return {"network": "autheo-testnet", "error": str(exc)}
+    except Exception as exc:
+        return {"network": "autheo-testnet", "error": f"{type(exc).__name__}: {exc}"}
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def autheo_testnet_status() -> dict[str, Any]:
+    """Live health check of the Autheo testnet: EVM chain id (21270), block heights, gas price, sync state, node app version, bonded stake, explorer totals and faucet reachability. Each service is probed separately, so one outage is named in `errors` and does not hide the rest."""
+    return await _testnet.status()
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def autheo_testnet_balance(address: str) -> dict[str, Any]:
+    """THEO balance (18 decimals, denom aauth) of an Autheo testnet account. Accepts 0x... or tautheo1... addresses; other networks' prefixes are refused."""
+    return await _tn_guard(lambda: _testnet.balance(address))
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def autheo_testnet_evm_rpc(method: str, params: list[Any] | None = None) -> dict[str, Any]:
+    """Call a read-only EVM JSON-RPC method on the testnet (eth_getBalance, eth_getBlockByNumber, eth_getTransactionReceipt, eth_getCode, eth_call, eth_estimateGas, eth_getLogs, eth_gasPrice, ...). Methods that sign or send are refused; use autheo_testnet_send_raw_transaction for a signed transaction."""
+    return await _tn_guard(lambda: _testnet.evm(method, params))
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def autheo_testnet_cosmos_query(path: str) -> dict[str, Any]:
+    """GET a Cosmos REST query on the testnet, for example /cosmos/staking/v1beta1/validators?pagination.limit=5, /cosmos/bank/v1beta1/supply, /cosmos/gov/v1/proposals, /cosmos/base/tendermint/v1beta1/node_info. Paths must start with /cosmos/, /ethermint/, /ibc/ or /autheo/. Custom Autheo modules (theoq, e2ee, license) are in genesis but their REST routes answer 'Not Implemented' today."""
+    return await _tn_guard(lambda: _testnet.rest(path))
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def autheo_testnet_explorer(path: str) -> dict[str, Any]:
+    """GET the Blockscout explorer API (v2) of the testnet, for example /api/v2/stats, /api/v2/blocks, /api/v2/transactions, /api/v2/addresses/<0x...>, /api/v2/smart-contracts/<0x...>."""
+    return await _tn_guard(lambda: _testnet.explorer(path))
+
+
+@mcp.tool(annotations=READ_ONLY)
+def autheo_testnet_faucet_info(address: str | None = None) -> dict[str, Any]:
+    """Where to get testnet THEO. The faucet is a web form that this server does not automate: open the URL, paste the address and submit it yourself. Pass an address to have it checked and normalised to 0x form first."""
+    out: dict[str, Any] = {"faucet_url": _testnet.urls["faucet"], "automated": False,
+                           "next": "Open the faucet in a browser, paste the address, then check it with autheo_testnet_balance."}
+    if address:
+        try:
+            out["address"] = _tn.to_hex_address(address)
+        except _tn.TestnetError as exc:
+            out["error"] = str(exc)
+    return out
+
+
+def _register_testnet_write_tools(app: FastMCP) -> None:
+    SEND = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True)
+
+    @app.tool(annotations=SEND)
+    async def autheo_testnet_send_raw_transaction(raw_tx: str, confirm: bool = False) -> dict[str, Any]:
+        """Relay an already-signed EVM transaction (0x hex) to the Autheo testnet. The server holds no key and signs nothing: sign elsewhere, pass the result. Checks the endpoint really is chain 21270 before sending. Previews unless confirm=true."""
+        try:
+            raw = _testnet.check_raw_evm_tx(raw_tx)
+        except _tn.TestnetError as exc:
+            return {"error": str(exc)}
+        if not confirm:
+            return {"dry_run": True, "would_send": {"bytes": (len(raw) - 2) // 2, "chain_id": _tn.TESTNET_CHAIN_ID},
+                    "next": "Call again with confirm=true to broadcast."}
+        res = await _tn_guard(lambda: _testnet.send_raw_evm_tx(raw))
+        if "result" in res:
+            res["explorer_url"] = _testnet.tx_url(res["result"])
+        return {"dry_run": False, **res}
+
+    @app.tool(annotations=SEND)
+    async def autheo_testnet_broadcast_cosmos_tx(tx_bytes_b64: str, confirm: bool = False) -> dict[str, Any]:
+        """Relay an already-signed, serialized Cosmos transaction (base64 TxRaw bytes) to the Autheo testnet in sync mode. Signs nothing. Checks the endpoint is chain autheo_21270-1 first. Previews unless confirm=true."""
+        try:
+            b = _testnet.check_cosmos_tx_bytes(tx_bytes_b64)
+        except _tn.TestnetError as exc:
+            return {"error": str(exc)}
+        if not confirm:
+            return {"dry_run": True, "would_send": {"base64_chars": len(b), "chain": _tn.TESTNET_COSMOS_CHAIN_ID},
+                    "next": "Call again with confirm=true to broadcast."}
+        return {"dry_run": False, **await _tn_guard(lambda: _testnet.broadcast_cosmos_tx(b))}
+
+
+if _cfg.enable_writes:
+    _register_testnet_write_tools(mcp)
 
 
 # ============================================================================
