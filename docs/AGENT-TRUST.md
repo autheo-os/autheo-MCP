@@ -34,13 +34,32 @@ Required process environment values:
 - `AUTHEO_AGENT_TRUST_SUBJECT`: expected agent, e.g. `agent:research-01`.
 - `AUTHEO_AGENT_TRUST_ENVIRONMENT`: expected environment, e.g. `env:research`.
 
+Optional, for post-quantum protection:
+
+- `AUTHEO_AGENT_TRUST_PQC_PUBLIC_KEY`: absolute path to the issuer's ML-DSA-65 **public** PEM.
+
+## Post-quantum signature
+
+An issuer can add a second line to the snapshot file: an ML-DSA-65 signature (FIPS 204, base64url without padding) over
+the exact bytes of the first line, with the context string `autheo-trust-snapshot-v1`.
+
+| Operator pinned the ML-DSA-65 key? | Snapshot has the second line? | Result |
+| --- | --- | --- |
+| Yes | Yes, and both signatures are good | `verified_snapshot`, `signatures_verified: ["Ed25519", "ML-DSA-65"]` |
+| Yes | No, or either signature is bad | `invalid_snapshot`. There is no fallback to Ed25519 alone |
+| No | Either | Ed25519 alone is checked, and `signatures_verified` says so |
+
+Roll it out in this order: upgrade this server, then the issuer (older servers reject a two-line file), then pin the key.
+Only the snapshot is covered. The passports, mandates and receipts it summarises are signed elsewhere, and none of this
+has been audited.
+
 The demo summary expires in **120 seconds**. Rerun the demo for another temporary
 identity/export; it does not preserve a production agent identity. `.env.example`
 remains documentation and is not automatically loaded.
 
 ## Verification and error behavior
 
-MCP accepts only Ed25519 / EdDSA, the configured key ID, issuer, subject and environment,
+MCP requires an Ed25519 / EdDSA signature (plus ML-DSA-65 when that key is pinned), the configured key ID, issuer, subject and environment,
 `autheo-trust-snapshot+jwt` type and `autheo-mcp-readonly` audience. It requires
 integer timestamps and a lifetime <=120 seconds, current passport/mandate expiries,
 strict public-summary schema and consistent DEMO budget arithmetic. Tokens and key

@@ -1,6 +1,7 @@
 """Read-only bridge for externally signed local trust summaries, never authority issuance."""
 from __future__ import annotations
 
+import base64
 import time
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -10,6 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from .config import AutheoConfig
 
 MAX_BYTES = 131072
+# Separates these signatures from any other use of the same ML-DSA key (FIPS 204 context string).
+PQC_CONTEXT = b"autheo-trust-snapshot-v1"
 Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9:._-]{0,95}$")]
 Hash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Amount = Annotated[int, Field(ge=0, le=10**15)]
@@ -84,6 +87,9 @@ def guide() -> dict[str, Any]:
         "required_environment": ["AUTHEO_AGENT_TRUST_SNAPSHOT", "AUTHEO_AGENT_TRUST_PUBLIC_KEY",
                                  "AUTHEO_AGENT_TRUST_ISSUER", "AUTHEO_AGENT_TRUST_KEY_ID",
                                  "AUTHEO_AGENT_TRUST_SUBJECT", "AUTHEO_AGENT_TRUST_ENVIRONMENT"],
+        "optional_environment": ["AUTHEO_AGENT_TRUST_PQC_PUBLIC_KEY"],
+        "post_quantum": "With the issuer's ML-DSA-65 public key pinned, both the Ed25519 and the ML-DSA-65 "
+                        "signature must verify. Without it, only Ed25519 is checked.",
         "installation": "python -m pip install -e '.[trust]'",
         "audience": "autheo-mcp-readonly", "snapshot_max_age_seconds": 120,
         "authority_note": "Signature verifies the configured issuer's assertion, not legal identity or permission to execute.",
@@ -115,11 +121,29 @@ class AgentTrustReader:
         except ImportError:
             return {"status": "unavailable", "execution_authorized": False,
                     "detail": "Install the optional trust dependency group."}
+        if cfg.agent_trust_pqc_public_key:
+            try:
+                from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PublicKey
+            except ImportError:
+                return {"status": "unavailable", "execution_authorized": False,
+                        "detail": "A post-quantum key is pinned, but the installed cryptography package has no ML-DSA."}
         try:
-            token = self.bounded_file(cfg.agent_trust_snapshot, MAX_BYTES).decode("ascii").strip()
+            # Line 1 is the token. Line 2, if present, is an ML-DSA-65 signature over line 1.
+            lines = self.bounded_file(cfg.agent_trust_snapshot, MAX_BYTES).decode("ascii").strip().split("\n")
+            if len(lines) > 2:
+                raise ValueError("Unexpected content")
+            token = lines[0]
             key = load_pem_public_key(self.bounded_file(cfg.agent_trust_public_key, 4096))
             if not isinstance(key, Ed25519PublicKey):
                 raise ValueError("Wrong key algorithm")
+            signatures = ["Ed25519"]
+            if cfg.agent_trust_pqc_public_key:
+                pqc_key = load_pem_public_key(self.bounded_file(cfg.agent_trust_pqc_public_key, 8192))
+                if not isinstance(pqc_key, MLDSA65PublicKey) or len(lines) != 2:
+                    raise ValueError("Missing post-quantum signature or wrong key algorithm")
+                pqc_key.verify(base64.b64decode(lines[1] + "=" * (-len(lines[1]) % 4), b"-_", validate=True),
+                               token.encode("ascii"), PQC_CONTEXT)
+                signatures.append("ML-DSA-65")
             header = jwt.get_unverified_header(token)
             if (header.get("typ") != "autheo-trust-snapshot+jwt"
                     or header.get("kid") != cfg.agent_trust_key_id or header.get("crit")):
@@ -142,6 +166,7 @@ class AgentTrustReader:
                 raise ValueError("Invalid snapshot identity, budget, or validity")
             return {"status": "verified_snapshot", "execution_authorized": False,
                     "issuer": cfg.agent_trust_issuer, "issued_at": claims["iat"], "expires_at": claims["exp"],
+                    "signatures_verified": signatures,
                     "verification_scope": "snapshot signature and schema; receipt chain verified by external issuer, not independently by MCP",
                     "data": model.model_dump()}
         except Exception:

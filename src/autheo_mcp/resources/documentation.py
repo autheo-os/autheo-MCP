@@ -62,7 +62,8 @@ DevHub coordinates developer workloads and infrastructure operations.
 Identity
 --------
 Autheo plans post-quantum identity (hybrid Ed25519 + ML-DSA); this MCP does
-not implement it today and verifies Ed25519 pinned-issuer snapshots only.
+not implement it today. It verifies Ed25519 pinned-issuer snapshots, and also an
+ML-DSA-65 signature on them when the operator pins the issuer's ML-DSA-65 key.
 Decentralized identity infrastructure (W3C DID) is part of the ecosystem.
 
 Economic Layer

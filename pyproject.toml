@@ -59,7 +59,7 @@ dependencies = [
 
 [project.optional-dependencies]
 
-trust = ["PyJWT[crypto]>=2.10,<3"]
+trust = ["PyJWT[crypto]>=2.10,<3", "cryptography>=48"]
 
 dev = [
     "pytest>=8.0.0",

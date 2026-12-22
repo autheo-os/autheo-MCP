@@ -14,8 +14,8 @@ import os
 from typing import Any
 
 PQC_IDENTITY_STATUS = (
-    "planned: hybrid Ed25519 + ML-DSA, not implemented in this MCP; "
-    "agent trust uses an Ed25519 pinned-issuer snapshot"
+    "planned: hybrid Ed25519 + ML-DSA identity, not implemented in this MCP; "
+    "agent trust snapshots are Ed25519-signed and can also require an ML-DSA-65 signature"
 )
 
 AUTHEO_NETWORK = os.getenv(
